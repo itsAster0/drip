@@ -1,6 +1,6 @@
 //! What `docs/events.md` calls dangers, with one test for each. The last ones run random apps and look at everything that is kept.
 
-use crate::heap::Kind;
+use crate::heap::{Kind, Owner};
 use crate::task::Wait;
 use crate::{Limits, Vm};
 use drip_code::border::{APP, Cell, Code, Engine, Interpreter, More, Rest, Value};
@@ -33,6 +33,9 @@ impl drip_code::views::Hears for Notes {
 }
 
 impl Engine for Notes {
+    fn noted(&self, _: Cell) -> bool {
+        false
+    }
     fn changes(&mut self, cell: Cell, old: u64, _: Option<More>) {
         self.notes.push((cell, old));
     }
@@ -312,11 +315,30 @@ fn look(vm: &Vm, notes: &[(Cell, u64)]) {
     let mut seen = std::collections::HashSet::new();
     let mut owned = std::collections::HashSet::new();
     let world = &vm.world;
-    for slot in world.scopes.values().flat_map(|scope| &scope.values) {
-        walk(vm, slot.value, slot.ty, true, &mut seen);
+    for (&scope_id, scope) in &world.scopes {
+        if !scope.open {
+            continue;
+        }
+        for (slot_idx, slot) in scope.values.iter().enumerate() {
+            let value = world
+                .values
+                .iter()
+                .position(|it| it.kind == scope.kind && it.slot as usize == slot_idx)
+                .expect("every open state slot has a value id") as u32;
+            walk(
+                vm,
+                slot.value,
+                slot.ty,
+                Expect::Cell(Cell::State {
+                    scope: scope_id,
+                    value,
+                }),
+                &mut seen,
+            );
+        }
     }
     for slot in world.keys.iter().flat_map(|key| &key.parts) {
-        walk(vm, slot.value, slot.ty, true, &mut seen);
+        walk(vm, slot.value, slot.ty, Expect::Shared, &mut seen);
     }
     for &(cell, old) in notes {
         let ty = match cell {
@@ -327,11 +349,11 @@ fn look(vm: &Vm, notes: &[(Cell, u64)]) {
             Cell::Field { column, row } => {
                 let record = Type::Record(vm.heap.record_of[column as usize]);
                 let ty = vm.heap.types.iter().position(|&it| it == record).unwrap();
-                walk(vm, row.into(), ty as u16, true, &mut seen);
+                walk(vm, row.into(), ty as u16, Expect::Shared, &mut seen);
                 vm.heap.field_types[column as usize]
             }
         };
-        walk(vm, old, ty, true, &mut seen);
+        walk(vm, old, ty, Expect::Shared, &mut seen);
     }
     for task in &world.tasks {
         let version = &world.versions[world.version(task.version)];
@@ -341,7 +363,7 @@ fn look(vm: &Vm, notes: &[(Cell, u64)]) {
                 let results = version.results(task.func);
                 let count = results.len();
                 for (ty, &value) in results.zip(task.results(count)) {
-                    walk(vm, value, ty, false, &mut seen);
+                    walk(vm, value, ty, Expect::Reg, &mut seen);
                 }
                 continue;
             }
@@ -360,8 +382,8 @@ fn look(vm: &Vm, notes: &[(Cell, u64)]) {
                 }
                 let ty = version.types[usize::from(version.module.funcs[place.func].regs[reg])];
                 let value = task.stack[base + reg];
-                walk(vm, value, ty, false, &mut seen);
-                if *state == State::Owned && !marked(vm, value, ty) {
+                walk(vm, value, ty, Expect::Reg, &mut seen);
+                if *state == State::Owned && owner_of(vm, value, ty) == Some(Owner::Reg) {
                     let new = owned.insert((vm.heap.kinds[usize::from(ty)] == Kind::Map, value));
                     assert!(new, "one unshared list has two owners");
                 }
@@ -371,15 +393,33 @@ fn look(vm: &Vm, notes: &[(Cell, u64)]) {
     vm.heap.count();
 }
 
-/// Whether it's no list or map, or has the mark.
-fn marked(vm: &Vm, value: u64, ty: u16) -> bool {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Expect {
+    Shared,
+    Reg,
+    Cell(Cell),
+}
+
+impl Expect {
+    fn key(self) -> (u8, u64, u32) {
+        match self {
+            Expect::Shared => (0, 0, 0),
+            Expect::Reg => (1, 0, 0),
+            Expect::Cell(Cell::State { scope, value }) => (2, scope, value),
+            Expect::Cell(Cell::Field { column, row }) => (3, u64::from(column), row),
+        }
+    }
+}
+
+/// The owner of a list or map, or None for any other value (including `SOME_ZERO`).
+fn owner_of(vm: &Vm, value: u64, ty: u16) -> Option<Owner> {
     if value == u64::MAX {
-        return true;
+        return None;
     }
     match vm.heap.kinds[usize::from(ty)] {
-        Kind::List => vm.heap.lists[value as usize].shared,
-        Kind::Map => vm.heap.maps[value as usize].shared,
-        _ => true,
+        Kind::List => Some(vm.heap.lists[value as usize].owner),
+        Kind::Map => Some(vm.heap.maps[value as usize].owner),
+        _ => None,
     }
 }
 
@@ -387,37 +427,56 @@ fn walk(
     vm: &Vm,
     value: u64,
     ty: u16,
-    mark: bool,
-    seen: &mut std::collections::HashSet<(u64, u16, bool)>,
+    expect: Expect,
+    seen: &mut std::collections::HashSet<(u64, u16, (u8, u64, u32))>,
 ) {
-    let mut left = vec![(value, ty, mark)];
-    while let Some((value, ty, mark)) = left.pop() {
-        if !seen.insert((value, ty, mark)) {
+    let mut left = vec![(value, ty, expect)];
+    while let Some((value, ty, expect)) = left.pop() {
+        if !seen.insert((value, ty, expect.key())) {
             continue;
         }
         assert!(vm.world.has(&vm.heap, value, ty), "not a value of its type");
-        assert!(
-            !mark || marked(vm, value, ty),
-            "a second place without the mark"
-        );
+        if let Some(owner) = owner_of(vm, value, ty) {
+            let ok = match expect {
+                Expect::Shared => owner == Owner::Shared,
+                Expect::Reg => matches!(owner, Owner::Reg | Owner::Shared),
+                Expect::Cell(cell) => owner == Owner::Shared || owner == Owner::Cell(cell),
+            };
+            assert!(
+                ok,
+                "wrong owner {owner:?} for {expect:?} (value {value}, ty {ty})"
+            );
+        }
         let at = value as usize;
         match vm.heap.types[usize::from(ty)] {
             Type::Opt(_) if value == 0 || value == u64::MAX => {}
-            Type::Opt(inner) => left.push((value, inner, mark)),
+            Type::Opt(inner) => left.push((value, inner, expect)),
             Type::List(item) => {
                 let items = vm.heap.lists[at].items.iter();
-                left.extend(items.map(|&value| (value, item, true)));
+                left.extend(items.map(|&value| (value, item, Expect::Shared)));
             }
             Type::Map(key, item) => {
                 let map = &vm.heap.maps[at];
-                left.extend(map.keys.iter().map(|&value| (value, key, true)));
-                left.extend(map.values.iter().map(|&value| (value, item, true)));
+                left.extend(map.keys.iter().map(|&value| (value, key, Expect::Shared)));
+                left.extend(
+                    map.values
+                        .iter()
+                        .map(|&value| (value, item, Expect::Shared)),
+                );
             }
             Type::Record(record) => {
                 let table = &vm.heap.tables[usize::from(record)];
                 for column in table.first..table.first + table.width {
                     let value = vm.heap.columns[column][at];
-                    left.push((value, vm.heap.field_types[column], true));
+                    let field_expect = if at == 0 {
+                        Expect::Shared
+                    } else {
+                        Expect::Cell(Cell::Field {
+                            column: column as u32,
+                            row: at as u32,
+                        })
+                    };
+                    left.push((value, vm.heap.field_types[column], field_expect));
                 }
             }
             _ => {}

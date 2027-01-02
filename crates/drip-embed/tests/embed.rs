@@ -12,6 +12,9 @@ use std::thread;
 struct PureEngine;
 impl Hears for PureEngine {}
 impl Engine for PureEngine {
+    fn noted(&self, _: Cell) -> bool {
+        true
+    }
     fn changes(&mut self, _: Cell, _: u64, _: Option<More>) {}
     fn current(&self, _: u64, _: u32) -> Option<u64> {
         None

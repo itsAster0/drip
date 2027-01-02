@@ -85,29 +85,35 @@ here. In 4 of 10 cases a few bytes are damaged.
 
 ## Proved about who owns a list or map
 
-[Share](Drip/Share.lean) runs a module with lists and maps as places in memory, as the Rust interpreter does. It has every instruction that a
-task runs by itself, and follows the states that the real check works out:
+[Share](Drip/Share.lean) runs a module with lists and maps as places in memory, as the Rust interpreter does. Each list or map
+tracks its owner: one register (`reg`), one record field (`field`), one state slot (`state`), or `shared`. It has every instruction
+that a task runs by itself, and follows the states that the real check works out:
 
 - Changing an owned list or map in place when it has no mark gives the same as when they are plain values, at every step
   (`unseen`). So nothing that can still be read changes. The fields of all records show the same too.
-- A list or map without the mark has at most one owner, in all functions that run or wait, and is never inside another one
+- A list or map owned by a register has at most one owner, in all functions that run or wait, and is never inside another one
   (`one_owner`).
-- What is in a list, a map, a field, an optional value or a function value always has the mark already. So reading it, or copying what it's in, never has
-  to set one (`share_same`).
+- Changing a list or map owned by a record field in place when nobody wants its old value back (`kept = false`) gives the same
+  as copying it, for every list and map change (`mutField_same`, `changeField_note`). Reading the field (`GetF`/`GetLF`),
+  overwriting it, or taking a note marks the old value `shared`, so the next change copies instead.
+- What is in a list, a map, an optional value or a function value always has the mark already. So reading it, or copying what
+  it's in, never has to set one (`share_same`).
 - A record is never copied, so it needs no mark. All who hold it see its new fields, here and in `Run`.
 
 `drip-model share` runs modules this way. `./compare` does it with 20,000 random modules in each round, and they give the same lines. Only what
 reads the clock or a random number is left out there, about a fourth.
 
-**Between tasks, one rule is enough: what goes to a state, a note, an answer or another task gets the mark first**
-([Others](Drip/Others.lean)). These hold for every module, also one that the check refuses, and for the same instructions:
+**Between tasks, what goes to a note, an answer or another task gets the mark first, and a state or field owns its list or map
+until it is read or noted** ([Others](Drip/Others.lean)). These hold for every module, also one that the check refuses, and for the same instructions:
 
-- Whatever a task does until its next pause, all that states, notes and other tasks hold shows the same (`others_same`).
+- Whatever a task does until its next pause, all that states, notes and other tasks hold shows the same (`others_same`, `mutField_others`).
+- Changing a list or map owned by a state slot in place when no note needs its old value keeps every other state, note and task
+  unchanged (`changeState_safe`). Reading (`getState_safe`) or setting (`setState_safe`) a state marks the value `shared`.
 - When another task goes on then, that is true for it too (`turn`).
 - Giving a value away with the mark, or taking one that has it, keeps it true (`pass_safe`, `take_safe`).
 
-At the end of `ShareGood`, one small module for each of five rules shows what goes wrong without it, and others do the same with maps, fields and
-optional values.
+At the end of `ShareGood` and `Others`, small modules show what goes wrong without each rule: reading or noting before an
+in-place change, or mutating under the wrong field or state owner, as well as the five register-ownership rules.
 
 ## Not proved
 

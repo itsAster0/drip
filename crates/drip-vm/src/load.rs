@@ -6,9 +6,10 @@ use crate::world::{Comes, Known, ScopeKind, StateAt, TellAt, ToldAt, ValueAt, Ve
 use crate::{Limits, Slot, Vm};
 use drip_code::border::{self, Code};
 use drip_code::fits;
+use drip_code::host::Now;
 use drip_code::needs::is_for_a_plugin;
 use drip_code::told::reads_nums;
-use drip_code::{Checked, Func as Accepted, Given, Ins, Op, To, Type};
+use drip_code::{Checked, Func as Accepted, Given, Ins, Module, Op, To, Type};
 use std::cell::Cell;
 use std::collections;
 use std::hash::{BuildHasherDefault, Hash, Hasher};
@@ -44,6 +45,10 @@ macro_rules! steps {
             LoopMany,
             /// `AddIK`, and then the `Call` after it.
             AddCall,
+            /// `GetF` + list/map change + `SetF` on one record field, mutating in place when owned and noted.
+            MutField,
+            /// `GetS` + list/map change + `SetS` on one state slot, mutating in place when owned and noted.
+            MutState,
             /// After the first function.
             End,
             /// The code of this function isn't there yet. The first call makes it.
@@ -668,10 +673,51 @@ pub fn ready(version: &mut Version, heap: &Heap, start: usize) {
             found.push(it);
             code[at].op = match each.op {
                 Do::Loop => Do::LoopMany,
-                _ if code[first].op == Do::GetF && code[first].b == each.a => Do::EachManyF,
+                _ if code[first].op == Do::GetF
+                    && code[first].c == 0
+                    && code[first].b == each.a =>
+                {
+                    Do::EachManyF
+                }
                 _ => Do::EachMany,
             };
             code[at].k = each.k << 24 | fits!(place, i32);
+        }
+    }
+    // Three in one: reading a field or state, changing its list or map, and putting it back.
+    // The second and third stay where they are in case a jump leads to them or a record is zero.
+    for at in 0..code.len().saturating_sub(2) {
+        let (first, second, third) = (code[at], code[at + 1], code[at + 2]);
+        if !is_cell_mut(second.op) || second.a != first.a || second.b == first.a {
+            continue;
+        }
+        if matches!(second.op, Do::SetL | Do::Insert | Do::SetM) && second.c == first.a {
+            continue;
+        }
+        let fuse = match (first.op, third.op) {
+            (Do::GetF, Do::SetF)
+                if first.b != first.a
+                    && third.a == first.b
+                    && third.b == first.a
+                    && third.k == first.k =>
+            {
+                Some(Do::MutField)
+            }
+            (Do::GetS, Do::SetS)
+                if version.states[first.k as usize].count == 1
+                    && third.a == first.a
+                    && third.c == first.c
+                    && third.k == first.k
+                    && (first.c == 1 || (first.b != first.a && third.b == first.b)) =>
+            {
+                Some(Do::MutState)
+            }
+            _ => None,
+        };
+        if let Some(op) = fuse
+            && reg_dead(&version.module, func, at + 3, first.a)
+        {
+            code[at].op = op;
         }
     }
     // Two in one. The second one stays where it is, because something else may lead to it.
@@ -682,7 +728,9 @@ pub fn ready(version: &mut Version, heap: &Heap, start: usize) {
             Do::AddI if next.op == Do::Ret1 && next.a == step.a => Do::AddRet,
             Do::AddIK if next.op == Do::Call => Do::AddCall,
             Do::JumpLtIK if target().op == Do::Ret1 => Do::LtRet,
-            Do::Each if target().op == Do::GetF && target().b == step.a => Do::EachF,
+            Do::Each if target().op == Do::GetF && target().c == 0 && target().b == step.a => {
+                Do::EachF
+            }
             op => op,
         };
     }
@@ -761,7 +809,10 @@ fn rewrite(mut ins: Ins, at: i32, func: &Accepted, version: &Version, heap: &Hea
         Op::Ret => ins.b = fits!(func.results.len(), u8),
         Op::New => ins.k = fits!(record(ins.a), i32),
         // The number of the column among those of all records.
-        Op::GetF => ins.k += fits!(heap.tables[record(ins.b)].first, i32),
+        Op::GetF => {
+            ins.c = share(ins.a);
+            ins.k += fits!(heap.tables[record(ins.b)].first, i32);
+        }
         Op::GetLF => ins.k += fits!(heap.tables[item_record(ins.b)].first, i32),
         Op::SumF => {
             ins.k += fits!(heap.tables[item_record(ins.b)].first, i32);
@@ -822,4 +873,254 @@ fn rewrite(mut ins: Ins, at: i32, func: &Accepted, version: &Version, heap: &Hea
         c: ins.c,
         k: ins.k,
     }
+}
+
+fn is_cell_mut(op: Do) -> bool {
+    matches!(
+        op,
+        Do::Push | Do::SetL | Do::Insert | Do::Append | Do::RemoveL | Do::SetM | Do::RemoveM
+    )
+}
+
+/// Whether `reg` is never read along any path from `start` before it is overwritten or the function ends.
+fn reg_dead(module: &Module, func: &Accepted, start: usize, reg: u8) -> bool {
+    let reg = usize::from(reg);
+    let mut visited = vec![false; func.code.len()];
+    let mut stack = vec![start];
+    let in_range = |first: usize, len: usize| first <= reg && reg < first + len;
+    while let Some(pc) = stack.pop() {
+        if pc >= func.code.len() || visited[pc] {
+            continue;
+        }
+        visited[pc] = true;
+        let ins = func.code[pc];
+        let Ins { op, a, b, c, k } = ins;
+        let (au, bu, cu) = (usize::from(a), usize::from(b), usize::from(c));
+        let row = ins.row().unwrap_or(0);
+        let (to, from) = ins.moves().unwrap_or((0, 0));
+        let reads = match op {
+            Op::Jump | Op::Back | Op::Stop | Op::Undo | Op::Quit => false,
+            Op::JumpIf | Op::JumpNot | Op::JumpLtIK | Op::Close => au == reg,
+            Op::JumpLtI | Op::JumpLeI | Op::Loop | Op::SetF | Op::AddF => au == reg || bu == reg,
+            Op::Int
+            | Op::IntK
+            | Op::Num
+            | Op::Bool
+            | Op::Text
+            | Op::Nil
+            | Op::NoRow
+            | Op::NewL
+            | Op::NewM => false,
+            Op::Move | Op::MoveW | Op::Take | Op::TakeW | Op::Lend | Op::LendW => from == reg,
+            Op::AddIK
+            | Op::MulIK
+            | Op::RemIK
+            | Op::ToNum
+            | Op::Floor
+            | Op::Not
+            | Op::Some
+            | Op::GetF
+            | Op::LenL
+            | Op::SumF
+            | Op::SortL
+            | Op::LenM
+            | Op::LenT
+            | Op::IntT
+            | Op::NumT
+            | Op::CharT
+            | Op::CodesT
+            | Op::ReadN
+            | Op::KeyS
+            | Op::Outer
+            | Op::JumpNil => bu == reg,
+            Op::Now => Now::of(k) == Some(Now::Int) && (bu == reg || cu == reg),
+            Op::AddI
+            | Op::SubI
+            | Op::MulI
+            | Op::DivI
+            | Op::RemI
+            | Op::AddN
+            | Op::SubN
+            | Op::MulN
+            | Op::DivN
+            | Op::RemN
+            | Op::ScaleN
+            | Op::EqI
+            | Op::LtI
+            | Op::LeI
+            | Op::EqN
+            | Op::LtN
+            | Op::LeN
+            | Op::EqT
+            | Op::LtT
+            | Op::EqR
+            | Op::GetL
+            | Op::GetLF
+            | Op::KeyM
+            | Op::Join
+            | Op::JoinL
+            | Op::FindT
+            | Op::SplitT
+            | Op::TryL
+            | Op::TryM
+            | Op::Each => bu == reg || cu == reg,
+            Op::MulAddN | Op::SetL | Op::SetM | Op::Insert => au == reg || bu == reg || cu == reg,
+            Op::CutT => bu == reg || cu == reg || cu + 1 == reg,
+            Op::Push | Op::RemoveL | Op::RemoveM | Op::Append => au == reg || bu == reg,
+            Op::New => {
+                let Type::Record(r) = module.types[usize::from(func.regs[au])] else {
+                    return false;
+                };
+                in_range(row, module.records[usize::from(r)].fields.len())
+            }
+            Op::NewF => {
+                let Type::Func(of) = module.types[usize::from(func.regs[au])] else {
+                    return false;
+                };
+                let Some(case) = module.values[usize::from(of)].case(k) else {
+                    return false;
+                };
+                let takes = case
+                    .takes
+                    .map_or(0, |r| module.records[usize::from(r)].fields.len());
+                in_range(row, takes)
+            }
+            Op::GetS => module.states[k as usize].scope != 0 && bu == reg,
+            Op::SetS | Op::AddS => {
+                let state = &module.states[k as usize];
+                (state.scope != 0 && bu == reg) || in_range(au, module.holds(state).len())
+            }
+            Op::Current => module.scopes[k as usize - 1].parent != 0 && bu == reg,
+            Op::Call => {
+                let f = &module.funcs[k as usize];
+                in_range(row + f.before_inputs(), usize::from(f.inputs))
+            }
+            Op::CallF => {
+                let of = &module.values[k as usize];
+                in_range(row + of.before_inputs(), 1 + of.inputs.len())
+            }
+            Op::Ask | Op::Tell | Op::Single | Op::Together | Op::Open | Op::Forget => {
+                let Some(of) = module.row(ins) else {
+                    return false;
+                };
+                in_range(row + of.before_inputs(), of.inputs.len())
+            }
+            Op::Ret => in_range(au, func.results.len()),
+        };
+        if reads {
+            return false;
+        }
+        // Conditional writes only kill `reg` on the edge where `a` is written.
+        match op {
+            Op::JumpNil | Op::TryL | Op::TryM => {
+                stack.push(k as usize);
+                if au != reg {
+                    stack.push(pc + 1);
+                }
+                continue;
+            }
+            Op::Each => {
+                if au != reg {
+                    stack.push(k as usize);
+                }
+                stack.push(pc + 1);
+                continue;
+            }
+            _ => {}
+        }
+        let kills = match op {
+            Op::Int
+            | Op::IntK
+            | Op::Num
+            | Op::Bool
+            | Op::Text
+            | Op::Nil
+            | Op::NoRow
+            | Op::NewL
+            | Op::NewM
+            | Op::AddIK
+            | Op::MulIK
+            | Op::RemIK
+            | Op::ToNum
+            | Op::Floor
+            | Op::Not
+            | Op::Some
+            | Op::GetF
+            | Op::LenL
+            | Op::SumF
+            | Op::SortL
+            | Op::LenM
+            | Op::LenT
+            | Op::IntT
+            | Op::NumT
+            | Op::CharT
+            | Op::CodesT
+            | Op::ReadN
+            | Op::KeyS
+            | Op::Outer
+            | Op::Now
+            | Op::AddI
+            | Op::SubI
+            | Op::MulI
+            | Op::DivI
+            | Op::RemI
+            | Op::AddN
+            | Op::SubN
+            | Op::MulN
+            | Op::DivN
+            | Op::RemN
+            | Op::ScaleN
+            | Op::EqI
+            | Op::LtI
+            | Op::LeI
+            | Op::EqN
+            | Op::LtN
+            | Op::LeN
+            | Op::EqT
+            | Op::LtT
+            | Op::EqR
+            | Op::GetL
+            | Op::GetLF
+            | Op::KeyM
+            | Op::Join
+            | Op::JoinL
+            | Op::FindT
+            | Op::SplitT
+            | Op::CutT
+            | Op::New
+            | Op::NewF => au == reg,
+            Op::Move | Op::MoveW | Op::Take | Op::TakeW | Op::Lend | Op::LendW => to == reg,
+            Op::GetS => in_range(au, module.holds(&module.states[k as usize]).len()),
+            Op::Current => au == reg || au + 1 == reg,
+            Op::Call
+            | Op::CallF
+            | Op::Ask
+            | Op::Tell
+            | Op::Single
+            | Op::Together
+            | Op::Open
+            | Op::Forget => reg >= row,
+            _ => false,
+        };
+        if kills {
+            continue;
+        }
+        if matches!(
+            op,
+            Op::Jump
+                | Op::Back
+                | Op::JumpIf
+                | Op::JumpNot
+                | Op::JumpLtI
+                | Op::JumpLeI
+                | Op::JumpLtIK
+                | Op::Loop
+        ) {
+            stack.push(k as usize);
+        }
+        if !matches!(op, Op::Jump | Op::Back | Op::Ret | Op::Stop | Op::Quit) {
+            stack.push(pc + 1);
+        }
+    }
+    true
 }

@@ -1,4 +1,4 @@
-use crate::heap::{Heap, Phase, ROW, SOME_ZERO, func_parts, func_value, of_int, of_num};
+use crate::heap::{Heap, Owner, Phase, ROW, SOME_ZERO, func_parts, func_value, of_int, of_num};
 use crate::load::{Do, Step, ready};
 use crate::many;
 use crate::place;
@@ -666,7 +666,9 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                     Do::GetF => {
                         reads!((*i).k, b!());
                         let column = heap.columns.get_unchecked((*i).k as usize);
-                        a!() = *column.get_unchecked(place(b!()));
+                        let value = *column.get_unchecked(place(b!()));
+                        heap.share((*i).c, value);
+                        a!() = value;
                     }
                     Do::SetF => {
                         let (row, mut value) = (a!(), b!());
@@ -685,6 +687,7 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                             };
                             let old = heap.columns.get_unchecked(column);
                             let old = *old.get_unchecked(place(row));
+                            heap.share((*i).c, old);
                             engine.changes(cell, old, None);
                             if old != value {
                                 engine.differs(cell);
@@ -692,6 +695,104 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                         }
                         let column = heap.columns.get_unchecked_mut(column);
                         *column.get_unchecked_mut(place(row)) = value;
+                    }
+                    Do::MutField => {
+                        let row = b!();
+                        if row == 0 {
+                            reads!((*i).k, 0);
+                            a!() = 0;
+                            continue;
+                        }
+                        let column = (*i).k as usize;
+                        reads!((*i).k, row);
+                        let old = *heap.columns.get_unchecked(column).get_unchecked(place(row));
+                        let cell = Cell::Field {
+                            column: fits!(column, u32),
+                            row: fits!(row, u32),
+                        };
+                        let fresh = heap.is_fresh(column, row);
+                        let next = *i.add(1);
+                        let is_map = matches!(next.op, Do::SetM | Do::RemoveM);
+                        let in_place =
+                            (fresh || engine.noted(cell)) && heap.is_owned_by(is_map, old, cell);
+                        if next.op == Do::Push && in_place {
+                            let list = heap.lists.get_unchecked_mut(place(old));
+                            if list.items.len() < list.items.capacity()
+                                && is_free(list.code, &heap.phase)
+                            {
+                                list.items.push(*r.add(usize::from(next.b)));
+                                if !fresh {
+                                    engine.changes(cell, old, None);
+                                    engine.differs(cell);
+                                }
+                                a!() = 0;
+                                i = i.add(2);
+                                continue;
+                            }
+                        }
+                        let arg_b = *r.add(usize::from(next.b));
+                        let steps = match next.op {
+                            Do::Insert | Do::RemoveL => list_len!(old) / 64,
+                            Do::Append => list_len!(arg_b) / 64,
+                            Do::RemoveM => heap.maps.get_unchecked(place(old)).keys.len() / 64,
+                            _ => 0,
+                        } as u64;
+                        if steps > 0 && steps > *later + left / ONE_STEP {
+                            i = i.add(1);
+                            break Halt::Bug(Bug::Time);
+                        }
+                        #[cfg(feature = "slow")]
+                        let big = if slow.active && steps >= crate::slow::BIG_STEPS {
+                            Some((crate::slow::cpu_ns(), slow.gc_ns))
+                        } else {
+                            None
+                        };
+                        let arg_c = if matches!(next.op, Do::SetL | Do::Insert | Do::SetM) {
+                            *r.add(usize::from(next.c))
+                        } else {
+                            0
+                        };
+                        let copies = heap.copies;
+                        let (new, mutated) = match heap.mutate_cell(
+                            next.op,
+                            old,
+                            cell,
+                            in_place,
+                            arg_b,
+                            arg_c,
+                            fits!(next.k, u16),
+                        ) {
+                            Ok(done) => done,
+                            Err(bug) => {
+                                heap.copies = copies;
+                                if bug != Bug::Memory {
+                                    i = i.add(1);
+                                }
+                                break Halt::Bug(bug);
+                            }
+                        };
+                        #[cfg(feature = "slow")]
+                        if let Some((before_cpu, before_gc)) = big {
+                            slow.sample_between(world, stack!(), spot!(), before_cpu, before_gc);
+                            slow.steps_left = crate::slow::SAMPLE_STEPS;
+                        }
+                        if steps > 0 {
+                            *later = *later + left / ONE_STEP - steps;
+                            left &= CALLS;
+                        }
+                        if !fresh {
+                            engine.changes(cell, old, None);
+                            if mutated {
+                                engine.differs(cell);
+                            }
+                        }
+                        *heap
+                            .columns
+                            .get_unchecked_mut(column)
+                            .get_unchecked_mut(place(row)) = new;
+                        a!() = 0;
+                        made!();
+                        i = i.add(2);
                     }
                     Do::AddF => {
                         let (row, column) = (a!(), (*i).k as usize);
@@ -745,8 +846,10 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                             break Halt::Bug(Bug::Range);
                         };
                         reads!((*i).k, row);
-                        let column = heap.columns.get_unchecked((*i).k as usize);
-                        a!() = *column.get_unchecked(place(row));
+                        let column = (*i).k as usize;
+                        let value = *heap.columns.get_unchecked(column).get_unchecked(place(row));
+                        heap.share_field(column, value);
+                        a!() = value;
                     }
                     Do::Each => each!(|_item| jump!()),
                     // `Each`, and then the `GetF` that it jumps to.
@@ -804,7 +907,9 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                         let value = c!();
                         let list = heap.lists.get_unchecked_mut(place(a!()));
                         match list.items.get_mut(at) {
-                            Some(item) if !list.shared && is_free(list.code, &heap.phase) => {
+                            Some(item)
+                                if list.owner == Owner::Reg && is_free(list.code, &heap.phase) =>
+                            {
                                 *item = value;
                             }
                             _ => change!(heap.set_item(a!(), at, value)),
@@ -814,7 +919,7 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                         let value = b!();
                         let list = heap.lists.get_unchecked_mut(place(a!()));
                         let room = list.items.len() < list.items.capacity();
-                        if room && !list.shared && is_free(list.code, &heap.phase) {
+                        if room && list.owner == Owner::Reg && is_free(list.code, &heap.phase) {
                             list.items.push(value);
                         } else {
                             change!(heap.push(a!(), value, fits!((*i).k, u16)));
@@ -907,7 +1012,7 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                     Do::GetS => {
                         let scope = if (*i).c == 1 { APP } else { b!() };
                         let row = r.add(usize::from((*i).a));
-                        if !get_state(world, version, (*i).k as usize, scope, row) {
+                        if !get_state(heap, world, version, (*i).k as usize, scope, row) {
                             break Halt::Gone;
                         }
                         if E::READS {
@@ -925,6 +1030,100 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                             break Halt::Gone;
                         }
                         made!();
+                    }
+                    Do::MutState => {
+                        let scope = if (*i).c == 1 { APP } else { b!() };
+                        let Some(open) = world.open(scope) else {
+                            break Halt::Gone;
+                        };
+                        let state = *world
+                            .versions
+                            .get_unchecked(version)
+                            .states
+                            .get_unchecked((*i).k as usize);
+                        let old = open.values.get_unchecked(state.slot as usize).value;
+                        let cell = Cell::State {
+                            scope,
+                            value: state.first,
+                        };
+                        if E::READS {
+                            engine.reads(cell);
+                        }
+                        let next = *i.add(1);
+                        let is_map = matches!(next.op, Do::SetM | Do::RemoveM);
+                        let in_place = engine.noted(cell) && heap.is_owned_by(is_map, old, cell);
+                        if next.op == Do::Push && in_place {
+                            let list = heap.lists.get_unchecked_mut(place(old));
+                            if list.items.len() < list.items.capacity()
+                                && is_free(list.code, &heap.phase)
+                            {
+                                list.items.push(*r.add(usize::from(next.b)));
+                                engine.changes(cell, old, None);
+                                engine.differs(cell);
+                                a!() = 0;
+                                i = i.add(2);
+                                continue;
+                            }
+                        }
+                        let arg_b = *r.add(usize::from(next.b));
+                        let steps = match next.op {
+                            Do::Insert | Do::RemoveL => list_len!(old) / 64,
+                            Do::Append => list_len!(arg_b) / 64,
+                            Do::RemoveM => heap.maps.get_unchecked(place(old)).keys.len() / 64,
+                            _ => 0,
+                        } as u64;
+                        if steps > 0 && steps > *later + left / ONE_STEP {
+                            i = i.add(1);
+                            break Halt::Bug(Bug::Time);
+                        }
+                        #[cfg(feature = "slow")]
+                        let big = if slow.active && steps >= crate::slow::BIG_STEPS {
+                            Some((crate::slow::cpu_ns(), slow.gc_ns))
+                        } else {
+                            None
+                        };
+                        let arg_c = if matches!(next.op, Do::SetL | Do::Insert | Do::SetM) {
+                            *r.add(usize::from(next.c))
+                        } else {
+                            0
+                        };
+                        let copies = heap.copies;
+                        let (new, mutated) = match heap.mutate_cell(
+                            next.op,
+                            old,
+                            cell,
+                            in_place,
+                            arg_b,
+                            arg_c,
+                            fits!(next.k, u16),
+                        ) {
+                            Ok(done) => done,
+                            Err(bug) => {
+                                heap.copies = copies;
+                                if bug != Bug::Memory {
+                                    i = i.add(1);
+                                }
+                                break Halt::Bug(bug);
+                            }
+                        };
+                        #[cfg(feature = "slow")]
+                        if let Some((before_cpu, before_gc)) = big {
+                            slow.sample_between(world, stack!(), spot!(), before_cpu, before_gc);
+                            slow.steps_left = crate::slow::SAMPLE_STEPS;
+                        }
+                        if steps > 0 {
+                            *later = *later + left / ONE_STEP - steps;
+                            left &= CALLS;
+                        }
+                        engine.changes(cell, old, None);
+                        if mutated {
+                            engine.differs(cell);
+                        }
+                        let open = world.open_mut(scope).unwrap_unchecked();
+                        open.values.get_unchecked_mut(state.slot as usize).value = new;
+                        a!() = 0;
+                        made!();
+                        i = i.add(2);
                     }
                     Do::AddS => {
                         let scope = if (*i).c & 4 != 0 { APP } else { b!() };
@@ -1078,18 +1277,27 @@ fn is_free(code: u8, phase: &Phase) -> bool {
     code == 0 || code == ROW && *phase != Phase::Mark
 }
 
-/// Copies the values of a state to these registers, or gives `false` when its scope is closed. Lists in a state have the mark.
+/// Copies the values of a state to these registers, or gives `false` when its scope is closed.
+/// Marks any list or map read out of the state as shared.
 ///
 /// # Safety
 /// The registers are there.
 #[inline(never)]
-unsafe fn get_state(world: &World, version: usize, state: usize, scope: u64, to: *mut u64) -> bool {
+unsafe fn get_state(
+    heap: &mut Heap,
+    world: &World,
+    version: usize,
+    state: usize,
+    scope: u64,
+    to: *mut u64,
+) -> bool {
     let Some(scope) = world.open(scope) else {
         return false;
     };
     let state = world.versions[version].states[state];
     let values = &scope.values[state.slot as usize..][..state.count.into()];
     for (at, slot) in values.iter().enumerate() {
+        heap.share(slot.kind.code(), slot.value);
         // SAFETY: the caller promises that these are there.
         unsafe { *to.add(at) = slot.value };
     }
@@ -1122,6 +1330,7 @@ unsafe fn set_state(
     }
     for ((value, slot), new) in (state.first..).zip(values).zip(new) {
         let cell = Cell::State { scope, value };
+        heap.share(slot.kind.code(), slot.value);
         engine.changes(cell, slot.value, None);
         if slot.value != new {
             engine.differs(cell);

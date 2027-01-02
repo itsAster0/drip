@@ -387,6 +387,8 @@ pub trait Engine: Hears {
     /// Comes before a change of a cell, with what it holds, which has the mark, and what is added to that when it's an `AddF` or `AddS`.
     /// Not for a record that this task made since its last pause.
     fn changes(&mut self, cell: Cell, old: u64, more: Option<More>);
+    /// Whether the engine already has a note for this cell since the last pause (or keeps no notes), so `changes` won't keep `old`.
+    fn noted(&self, cell: Cell) -> bool;
     /// The open scope of this kind right inside `parent`.
     fn current(&self, parent: u64, kind: u32) -> Option<u64>;
     /// What the phone kept for this `saved`. `open` and `fill` ask before they run the function for its first values, and only run it

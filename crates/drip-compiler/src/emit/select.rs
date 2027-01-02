@@ -159,6 +159,7 @@ struct Select<'f> {
     /// How often each value is read.
     reads: Vec<u32>,
     lows: Vec<Low>,
+    block_start: usize,
 }
 
 pub fn select(
@@ -181,10 +182,12 @@ pub fn select(
         texts,
         reads,
         lows: vec![],
+        block_start: 0,
     };
     let mut starts = vec![];
     for (at, &block) in order.iter().enumerate() {
-        starts.push((block, select.lows.len()));
+        select.block_start = select.lows.len();
+        starts.push((block, select.block_start));
         select.block(block, order.get(at + 1).copied());
     }
     Selected {
@@ -429,7 +432,16 @@ impl Select<'_> {
                 ..one(Op::Move, 0)
             },
             What::Change(op) => {
+                // Keep `GetS`/`GetF` right before a list or map change so the interpreter can join them.
+                let get = (self.lows.len() > self.block_start
+                    && self.lows.last().is_some_and(|prev| {
+                        matches!(prev.op, Op::GetS | Op::GetF) && prev.a == Some(from[0])
+                    }))
+                .then(|| self.lows.pop().expect("checked non-empty"));
                 let read: Vec<V> = from.iter().map(|&it| self.read(it, place)).collect();
+                if let Some(get) = get {
+                    self.push(get);
+                }
                 Low {
                     a: Some(read[0]),
                     b: read.get(1).copied(),

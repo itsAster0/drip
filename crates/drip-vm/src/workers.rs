@@ -642,6 +642,9 @@ impl Hears for Log {
 }
 
 impl Engine for Log {
+    fn noted(&self, _: Cell) -> bool {
+        true
+    }
     fn changes(&mut self, _: Cell, _: u64, _: Option<More>) {
         self.changed = true;
     }

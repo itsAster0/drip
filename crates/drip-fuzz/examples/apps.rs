@@ -60,6 +60,9 @@ impl<E: Engine> Hears for Listener<'_, E> {
 }
 
 impl<E: Engine> Engine for Listener<'_, E> {
+    fn noted(&self, cell: Cell) -> bool {
+        self.engine.noted(cell)
+    }
     fn changes(&mut self, cell: Cell, old: u64, more: Option<More>) {
         self.changes.push((cell, old));
         self.engine.changes(cell, old, more);
@@ -185,12 +188,16 @@ impl Recorder {
 
 /// `Engine`, for any engine at once.
 trait Any {
+    fn noted(&self, cell: Cell) -> bool;
     fn changes(&mut self, cell: Cell, old: u64, more: Option<More>);
     fn current(&self, parent: u64, kind: u32) -> Option<u64>;
     fn notes(&self, each: &mut dyn FnMut(Cell, u64));
 }
 
 impl<E: Engine> Any for E {
+    fn noted(&self, cell: Cell) -> bool {
+        Engine::noted(self, cell)
+    }
     fn changes(&mut self, cell: Cell, old: u64, more: Option<More>) {
         Engine::changes(self, cell, old, more);
     }
@@ -205,6 +212,9 @@ impl<E: Engine> Any for E {
 impl Hears for &mut dyn Any {}
 
 impl Engine for &mut dyn Any {
+    fn noted(&self, cell: Cell) -> bool {
+        (**self).noted(cell)
+    }
     fn changes(&mut self, cell: Cell, old: u64, more: Option<More>) {
         (**self).changes(cell, old, more);
     }

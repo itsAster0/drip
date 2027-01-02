@@ -45,6 +45,10 @@ impl Answers {
 impl drip_code::views::Hears for Answers {}
 
 impl Engine for Answers {
+    fn noted(&self, cell: Cell) -> bool {
+        self.newest(cell).map(|at| self.notes[at].part) == Some(self.part)
+    }
+
     fn changes(&mut self, cell: Cell, old: u64, _: Option<More>) {
         self.changes += 1;
         let newest = self.newest(cell).map(|at| self.notes[at].part);
