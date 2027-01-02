@@ -176,12 +176,9 @@ pub(crate) struct Dashboard {
     own: Own,
     core: Arc<Core>,
     tries: Arc<Tries>,
-    has_counts: bool,
-    has_stop: bool,
-    has_switches: bool,
     stop_own: Own,
     switch_own: Own,
-    counts: Option<Arc<Counts>>,
+    setup: Setup,
 }
 
 impl Dashboard {
@@ -329,19 +326,19 @@ impl Dashboard {
                 up_to(last).map_err(trouble_pair)?,
             ),
             [app, "counts"] => {
-                if !self.has_counts {
+                if !self.setup.marked("counts") {
                     return Err((404, "There is nothing here".into()));
                 }
                 pages::counts(self, here, &context, app)
             }
             [app, "switches"] => {
-                if !self.has_switches {
+                if !self.setup.marked("switches") {
                     return Err((404, "There is nothing here".into()));
                 }
                 pages::switches(self, here, &context, app, 0)
             }
             [app, "switches", skip] => {
-                if !self.has_switches {
+                if !self.setup.marked("switches") {
                     return Err((404, "There is nothing here".into()));
                 }
                 let skip = skip
@@ -549,6 +546,16 @@ impl Dashboard {
     pub(crate) fn has_changes(&self) -> bool {
         true
     }
+
+    /// Whether a part was installed, asked when a page is made.
+    pub(crate) fn has(&self, part: &str) -> bool {
+        self.setup.marked(part)
+    }
+
+    /// The counts of the running counts part, if it is installed.
+    pub(crate) fn counts(&self) -> Option<Arc<Counts>> {
+        self.has("counts").then(|| self.setup.counts_with(None).ok()).flatten()
+    }
 }
 
 fn app_of<'a>(path: &[&'a str]) -> Option<&'a str> {
@@ -690,25 +697,14 @@ pub(crate) fn login_page(app: &str, link: bool, wrong: Option<&'static str>) -> 
 pub fn dashboard(builder: Builder, setup: &Setup) -> Result<Builder, String> {
     setup.mark("dashboard");
     let logins = Logins::open(&setup.settings.home)?;
-    let has_counts = setup.marked("counts");
-    let has_stop = setup.marked("stop_bad");
-    let has_switches = setup.marked("switches");
-    let counts = if has_counts {
-        Some(setup.counts_with(None)?)
-    } else {
-        None
-    };
     let dashboard = Dashboard {
         logins,
         own: setup.own("dashboard")?,
         core: setup.core(),
         tries: Arc::new(Tries::default()),
-        has_counts,
-        has_stop,
-        has_switches,
         stop_own: setup.own("stop_bad")?,
         switch_own: setup.own("switches")?,
-        counts,
+        setup: setup.clone(),
     };
     let at_root = dashboard.clone();
     let inner = dashboard;

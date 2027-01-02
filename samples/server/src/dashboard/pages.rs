@@ -193,10 +193,10 @@ pub(super) fn app(
     let asks = Asks { here, app, seen };
     Ok(whole(app, Some(here), |out| {
         put!(out; "<h1>" (app) "</h1>\n");
-        if dash.has_counts {
+        if dash.has("counts") {
             put!(out; "<p><a href=\"/ext/dashboard/" (app) "/counts\">Counts and memory</a></p>\n");
         }
-        if dash.has_switches {
+        if dash.has("switches") {
             put!(out; "<p><a href=\"/ext/dashboard/" (app) "/switches\">Switches</a></p>\n");
         }
         let count = state.slips.len();
@@ -264,7 +264,7 @@ pub(super) fn app(
         if count > FEW {
             put!(out; "<p><a href=\"/ext/dashboard/" (app) "/releases\">All " (count) " releases</a></p>\n");
         }
-        if dash.has_changes() && may_all(context, app, drip_server_core::Action::Events) {
+        if may_all(context, app, drip_server_core::Action::Events) {
             out.html("<h2>Changes</h2>\n");
             changes_list(out, context, app, None, FEW, now, &state);
             if seen > FEW as u64 {
@@ -410,7 +410,7 @@ fn channel_card(
         });
         out.html("</details>\n");
     }
-    if dash.has_stop {
+    if dash.has("stop_bad") {
         channel_rule(out, asks, dash, context, name, now);
     }
     if can_give {
@@ -766,7 +766,7 @@ pub(super) fn counts(
     context: &Context<'_>,
     app: &str,
 ) -> Result<String, (u16, String)> {
-    let Some(counts) = &dash.counts else {
+    let Some(counts) = dash.counts() else {
         return Err((404, "There is nothing here".into()));
     };
     if !context.may_app(app, drip_server_core::Action::State) {
@@ -1306,7 +1306,7 @@ fn wanted(
         return wanted_switch(dash, context, app, what, form);
     }
     if what == "rule" {
-        if !dash.has_stop {
+        if !dash.has("stop_bad") {
             return Err((404, "There is nothing here".into()));
         }
         let channel = field(form, "channel")?.to_string();
@@ -1453,7 +1453,7 @@ fn wanted_switch(
     what: &str,
     form: &Form,
 ) -> Result<Wanted, (u16, String)> {
-    if !dash.has_switches {
+    if !dash.has("switches") {
         return Err((404, "There is nothing here".into()));
     }
     if !whole_app(context, app, drip_server_core::Action::Share) {
@@ -2409,7 +2409,7 @@ fn change_switch(
     switch_seen: u64,
     action: &crate::switches::Action,
 ) -> Result<Response, (u16, String)> {
-    if !dash.has_switches {
+    if !dash.has("switches") {
         return Err((404, "There is nothing here".into()));
     }
     if !whole_app(context, app, drip_server_core::Action::Share) {

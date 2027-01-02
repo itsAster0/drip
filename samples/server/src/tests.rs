@@ -2035,6 +2035,10 @@ struct DashServer {
 
 impl DashServer {
     fn new(name: &str) -> Self {
+        Self::new_in(name, false)
+    }
+
+    fn new_in(name: &str, dashboard_first: bool) -> Self {
         use std::sync::atomic::AtomicU64;
         let temp = Temp::new(name);
         let home = temp.0.join("home");
@@ -2059,13 +2063,16 @@ impl DashServer {
         let mut settings = Settings::read(&home).unwrap();
         settings.listen = "127.0.0.1:0".parse().unwrap();
         let setup = Setup::with_core(settings, core.clone()).unwrap();
-        let running = setup
-            .build(&[
+        let parts: Vec<Part<'_>> = if dashboard_first {
+            vec![
+                &dashboard, &counts, &stop_bad, &switches, &logins, &previews, &plans,
+            ]
+        } else {
+            vec![
                 &logins, &previews, &plans, &counts, &stop_bad, &switches, &dashboard,
-            ])
-            .unwrap()
-            .start("127.0.0.1:0")
-            .unwrap();
+            ]
+        };
+        let running = setup.build(&parts).unwrap().start("127.0.0.1:0").unwrap();
         Self {
             _temp: temp,
             home,
@@ -2240,6 +2247,24 @@ impl DashServer {
         assert!(done.body.contains("<h1>Done</h1>"), "{}", done.body);
         done
     }
+}
+
+#[test]
+fn the_dashboard_shows_parts_installed_after_it() {
+    let real = DashServer::new_in("dash-order", true);
+    let app = "in.example";
+    let cookie = real.login();
+    let page = real.get(&format!("/{app}"), &cookie);
+    assert_eq!(page.status, 200, "{}", page.body);
+    page.has("Counts and memory");
+    page.has("Switches");
+    page.has("Stop a bad release by itself");
+    let counts = real.get(&format!("/{app}/counts"), &cookie);
+    assert_eq!(counts.status, 200, "{}", counts.body);
+    counts.has("<h1>Counts for <a href=\"/ext/dashboard/in.example\">in.example</a></h1>");
+    let switches = real.get(&format!("/{app}/switches"), &cookie);
+    assert_eq!(switches.status, 200, "{}", switches.body);
+    switches.has("No release declares a switch.");
 }
 
 #[test]

@@ -55,12 +55,13 @@ fn random() -> std::io::Result<String> {
 pub type Part<'a> = &'a dyn Fn(Builder, &Setup) -> Result<Builder, String>;
 
 /// The configuration and private storage shared by trusted parts.
+#[derive(Clone)]
 pub struct Setup {
     pub settings: Settings,
     store: Arc<dyn Store>,
     core: Arc<Core>,
-    counts: Mutex<Option<Weak<counts::Counts>>>,
-    present: Mutex<BTreeSet<String>>,
+    counts: Arc<Mutex<Option<Weak<counts::Counts>>>>,
+    present: Arc<Mutex<BTreeSet<String>>>,
 }
 
 impl Setup {
@@ -76,8 +77,8 @@ impl Setup {
             store: settings.storage()?.into(),
             settings,
             core,
-            counts: Mutex::new(None),
-            present: Mutex::new(BTreeSet::new()),
+            counts: Arc::new(Mutex::new(None)),
+            present: Arc::new(Mutex::new(BTreeSet::new())),
         })
     }
 
