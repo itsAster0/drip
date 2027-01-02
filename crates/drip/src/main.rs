@@ -140,6 +140,7 @@ fn run(command: Command) -> ExitCode {
             to,
             file,
             sdk,
+            jars,
             extend,
             list,
         } => {
@@ -149,7 +150,7 @@ fn run(command: Command) -> ExitCode {
                 (false, Some(name)) => android::Out::File(name),
                 (false, None) => android::Out::Files,
             };
-            android::command(&classes, &to, sdk.as_deref(), out)
+            android::command(&classes, &to, sdk.as_deref(), &jars, out)
         }
         Command::Keys(it) => release::keys(it),
         Command::Release(it) => release::command(it),

@@ -78,6 +78,9 @@ pub type Does {
 /// What a listener heard. `number` is for `Os.reply`, and 0 when Android doesn't wait.
 pub type Heard { name: text, call: text, values: [Value], number: int }
 
+/// A live object of Android kept by the bridge, for `Os.kept()`.
+pub type Kept { name: text, type: text, owner: text }
+
 /// Who has started the app, or told the running one
 pub enum Waker {
   /// `plugin.os.Waking`, a `BroadcastReceiver`: a `PendingIntent`, an alarm, or what the manifest lets the system tell it. When the `Intent` has a
@@ -117,6 +120,8 @@ pub effect Os(part: text) {
   open(intent: Value, then: [Value] = []) -> [Value]!
   /// The answer that a `Reply` with `ask` waits for
   reply(number: int, give: Value)
+  /// The objects of Android currently kept alive by the bridge, with their keep name, Java class name and owner (`"app"`, `"view:<id>"` or `"hear:<id>"`).
+  kept() -> [Kept]
   /// What a listener heard that no view has made
   on heard: Heard
   /// Any server has answered the app, also with a refusal such as 404, or couldn't be reached. Which one it was, nobody hears here.
@@ -194,6 +199,11 @@ pub fn item(all: Value, at: int) -> Value { own("item", [all, .Whole(at)]) }
 pub fn each(all: Value, make: Value) -> Value { own("each", [all, make]) }
 /// For the way to a script: it arrives as `.Secret`. Everything secret needs it, because the rest of an answer is in the recordings of `Replay`.
 pub fn hide(it: Value) -> Value { own("hide", [it]) }
+/// Sets which origins may receive Android WebView's `X-Requested-With` header on a `WebSettings` object.
+/// Gives `true` on Android 9+ when WebView supports it, and `false` otherwise.
+pub fn web_requested_with(settings: Value, origins: [text]) -> Value {
+  own("web_requested_with", [settings, words(origins)])
+}
 
 fn own(name: text, inputs: [Value]) -> Value { .Call(Do { on: .Nothing, name, inputs }) }
 
@@ -239,4 +249,5 @@ test answer Os {
     return then.map(_ => Value.Nothing)
   }
   reply(number: int, give: Value) { told.push(give) }
+  kept() -> [Kept] { return [] }
 }

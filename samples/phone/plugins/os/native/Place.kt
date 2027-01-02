@@ -21,7 +21,7 @@ class Place(private val app: App) : PlaceView {
     private var done: Set<Value> = emptySet()
     private var last: List<Value> = emptyList()
 
-    private fun open() = Room(Rooms.of(app), view.context, view.context) {}
+    private fun open() = Rooms.of(app).let { Room(it, view.context, view.context, it.nextOwner("view")) {} }
 
     override fun show(root: Value, steps: List<Value>, gone: List<Value>, touch: Touch, turn: Long, heard: (Heard) -> Unit) {
         this.touch = touch

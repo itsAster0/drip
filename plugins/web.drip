@@ -83,6 +83,7 @@ fn plain(s: webkit.WebSettings) -> [os.Value] { [] }
 /// | `gone` | Steps for when the page leaves the screen, such as `web.no_cookies()` |
 /// | `touch` | Whose the finger is. With `.Pulls` a `refresh` around it works |
 /// | `asks` | A page may ask for the camera, the microphone and the location. Without it, it gets none of them |
+/// | `requested_with` | Origins that may receive Android's `X-Requested-With` app package header (`[]` hides it on all sites; `nil` keeps Android's default) |
 /// | `name` | For `web.reload(name)` and the like. Two pages at the same time need two |
 pub view page(
   url: text
@@ -104,6 +105,7 @@ pub view page(
   gone: [os.Value] = []
   touch: os.Touch = .Own
   asks: bool = false
+  requested_with: [text]? = nil
   said: (Said) -> nil = quiet
 ) {
   state now = Now { }
@@ -125,13 +127,16 @@ pub view page(
     let sites = Sites { rule: rule(url, inside) }
     let early = "{if messages { line() } else { "" }}{styled(css)}{once("first", first)}"
     let calls = Calls { name, sites, early, last: once("last", last), messages }
-    let begin = [
+    var begin = [
       s.set_java_script_enabled(scripts)
       s.set_dom_storage_enabled(true)
       s.set_allow_file_access(false)
       s.set_allow_content_access(false)
       s.set_mixed_content_mode(webkit.MIXED_CONTENT_NEVER_ALLOW)
     ]
+    if let allowed = requested_with {
+      begin.push(os.web_requested_with(s.it, allowed))
+    }
     let hears = [
       p.set_web_view_client(webkit.web_view_client_with(
         name,
@@ -250,6 +255,17 @@ state lost: [text: bool] = [:]
 
 /// The web view itself, for all that isn't here: `Os.tell([web.of().zoom_in()])`
 pub fn of(name: text = "page") -> webkit.WebView { webkit.kept_web_view(name) }
+
+/// Sets which origins may receive Android WebView's `X-Requested-With` header, e.g. `[]` to hide the app name on all sites,
+/// or `["https://example.com"]` to send it only there. Use in `settings:` or with `Os.run`.
+pub fn requested_with(settings: webkit.WebSettings, origins: [text]) -> os.Value {
+  os.web_requested_with(settings.it, origins)
+}
+
+/// Hides the app's package name (`X-Requested-With`) from all sites on Android 9+. Use in `settings:` or with `Os.run`.
+pub fn hide_app_name(settings: webkit.WebSettings) -> os.Value {
+  os.web_requested_with(settings.it, [])
+}
 
 pub fn back(name: text = "page") { Os.tell([of(name).go_back()]) }
 pub fn forward(name: text = "page") { Os.tell([of(name).go_forward()]) }

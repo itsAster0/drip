@@ -24,6 +24,7 @@ state open_page = true
 state said: [text] = []
 state answered = ""
 state problems = ""
+state kept_info = ""
 
 /// The two ends of a line: the one that the app holds, and the one that goes into the page
 let ports = os.kept("ports")
@@ -141,8 +142,21 @@ screen Home() {
         }
       }
     }
+    row(gap: 8) {
+      button("Keep") { Os.tell([os.keep("box", os.make("android.graphics.Rect.new()"))]) }
+      button("Drop") { Os.tell([os.drop("box")]) }
+      button("Kept") {
+        let items = Os.kept()
+        kept_info = if items.len == 0 {
+          "none"
+        } else {
+          items.map(it => "{it.name}:{it.type}:{it.owner}").join(" | ")
+        }
+      }
+    }
     text(answered)
     text("wrong {problems}")
+    if kept_info != "" { text("kept {kept_info}") }
     for line in said { text(line) }
     if open_page { box(height: 300, width: .fill) { Page() } }
   }

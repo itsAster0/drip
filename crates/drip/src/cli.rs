@@ -330,9 +330,10 @@ pub enum Command {
     /// Writes classes of Android as files in Drip, for the plugin `os`
     ///
     /// Each function of a class is one in Drip, with its types, so a wrong name is a mistake in `drip check`. Classes that name each other go into one
-    /// file. It reads the Android SDK in ANDROID_HOME, and needs `javap` of a JDK.
-    #[command(after_help = "Example:
-  drip android android.webkit.WebView android.webkit.WebSettings --to plugins")]
+    /// file. It reads the Android SDK in ANDROID_HOME and any `--jar` libraries, and needs `javap` of a JDK.
+    #[command(after_help = "Examples:
+  drip android android.webkit.WebView android.webkit.WebSettings --to plugins
+  drip android --jar library.aar com.example.Client --to plugins")]
     Android {
         /// The whole name of a class, such as `android.webkit.WebView`
         #[arg(value_name = "class", required_unless_present = "list")]
@@ -346,11 +347,14 @@ pub enum Command {
         /// The folder of the Android SDK. Without it that's ANDROID_HOME
         #[arg(long, value_name = "folder", value_hint = ValueHint::DirPath)]
         sdk: Option<String>,
+        /// A `.jar` or `.aar` library to read classes from (repeatable)
+        #[arg(long = "jar", value_name = "file", value_hint = ValueHint::FilePath, conflicts_with = "list")]
+        jars: Vec<String>,
         /// Write the Kotlin classes that let scripts fill these in, for `plugins/os/native`
         #[arg(long)]
         extend: bool,
         /// Write the list of all classes that a script can fill in, for this program itself
-        #[arg(long, hide = true, conflicts_with_all = ["extend", "file", "classes"])]
+        #[arg(long, hide = true, conflicts_with_all = ["extend", "file", "classes", "jars"])]
         list: bool,
     },
 

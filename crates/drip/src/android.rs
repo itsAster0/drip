@@ -12,6 +12,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The oldest Android that Drip runs on. What is newer than that says so in its name.
 const OLDEST: u32 = 26;
@@ -56,7 +57,7 @@ pub fn more(names: &[String], first: &str) -> Result<String, String> {
         true => vec![],
         false => {
             platform(None)
-                .and_then(|it| classes(&all_in(names), &it))
+                .and_then(|it| classes(&all_in(names), Some(&it), &[]))
                 .map_err(|why| {
                     format!(
                         "The scripts fill in {}, and the APK needs a class for that\n{why}",
@@ -77,8 +78,8 @@ fn all_in(names: &[String]) -> Vec<String> {
 }
 
 /// `drip android android.webkit.WebView android.webkit.WebSettings --to plugins`
-pub fn command(names: &[String], to: &str, sdk: Option<&str>, out: Out) -> bool {
-    let done = make(names, Path::new(to), sdk, out);
+pub fn command(names: &[String], to: &str, sdk: Option<&str>, jars: &[String], out: Out) -> bool {
+    let done = make(names, Path::new(to), sdk, jars, out);
     match &done {
         Ok(said) => print!("{said}"),
         Err(why) => crate::paint::err(why.trim_end()),
@@ -86,19 +87,32 @@ pub fn command(names: &[String], to: &str, sdk: Option<&str>, out: Out) -> bool 
     done.is_ok()
 }
 
-fn make(asked: &[String], to: &Path, sdk: Option<&str>, out: Out) -> Result<String, String> {
-    let platform = platform(sdk)?;
+fn make(
+    asked: &[String],
+    to: &Path,
+    sdk: Option<&str>,
+    jars: &[String],
+    out: Out,
+) -> Result<String, String> {
     if let Out::List = out {
+        let platform = platform(sdk)?;
         let path = to.join("classes.txt");
         fs::write(&path, list(&platform)?)
             .map_err(|error| format!("{}: {error}", path.display()))?;
         return Ok(format!("Wrote {}\n", path.display()));
     }
+    let extra = JarScope::open(jars)?;
+    // When `--jar` is given and `--sdk` is omitted, use Android's SDK if available so Android superclasses resolve,
+    // and fall back cleanly to the provided jars alone when no SDK is installed.
+    let platform = match (sdk, jars.is_empty()) {
+        (Some(_), _) | (None, true) => Some(platform(sdk)?),
+        (None, false) => platform(None).ok(),
+    };
     let names = match out {
         Out::Kotlin => &all_in(asked),
         _ => asked,
     };
-    let (classes, all) = classes(names, &platform)?;
+    let (classes, all) = classes(names, platform.as_deref(), &extra.paths)?;
     let groups: Vec<Group> = match out {
         Out::Kotlin | Out::List => vec![],
         Out::File(name) => vec![(name.into(), classes.iter().collect())],
@@ -152,7 +166,9 @@ fn list(platform: &Path) -> Result<String, String> {
     let names: Vec<String> = names.map(|it| it.replace('/', ".")).collect();
     let all = std::thread::scope(|scope| {
         let parts = names.chunks(names.len().div_ceil(8).max(1));
-        let parts: Vec<_> = parts.map(|it| scope.spawn(|| ask(it, &jar))).collect();
+        let parts: Vec<_> = parts
+            .map(|it| scope.spawn(|| ask(it, Some(&jar), &[])))
+            .collect();
         let parts = parts.into_iter().map(|it| it.join().expect("no panic"));
         parts.collect::<Result<Vec<_>, _>>()
     })?;
@@ -195,13 +211,159 @@ fn platform(sdk: Option<&str>) -> Result<PathBuf, String> {
         .ok_or_else(|| format!("{sdk} has no platform with an android.jar\n  {fix}"))
 }
 
-fn ask(names: &[String], jar: &Path) -> Result<Vec<Class>, String> {
-    // With only a class path, `java.util.Map` would be the one of the JDK, which has more than Android's.
-    let out = Command::new("javap")
-        .args(["-v", "-protected", "-bootclasspath"])
-        .arg(jar)
-        .args(names)
-        .output();
+/// Extra `.jar` and `.aar` libraries prepared for `javap`. Temporary directories extracted from `.aar` files are deleted on drop.
+struct JarScope {
+    paths: Vec<PathBuf>,
+    temp: Vec<PathBuf>,
+}
+
+impl Drop for JarScope {
+    fn drop(&mut self) {
+        for dir in &self.temp {
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+}
+
+impl JarScope {
+    fn open(jars: &[String]) -> Result<Self, String> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let mut scope = Self {
+            paths: Vec::new(),
+            temp: Vec::new(),
+        };
+        for raw in jars {
+            let path = Path::new(raw);
+            if !path.is_file() {
+                return Err(format!("{raw} doesn't exist or isn't a file"));
+            }
+            let ext = path
+                .extension()
+                .and_then(|it| it.to_str())
+                .unwrap_or_default();
+            if ext.eq_ignore_ascii_case("jar") {
+                scope.paths.push(path.to_path_buf());
+            } else if ext.eq_ignore_ascii_case("aar") {
+                let bytes = fs::read(path).map_err(|error| format!("{raw}: {error}"))?;
+                let entries = aar_entries(&bytes, raw)?;
+                let abs = fs::canonicalize(path).map_err(|error| format!("{raw}: {error}"))?;
+                let id = NEXT.fetch_add(1, Ordering::Relaxed);
+                let dir =
+                    std::env::temp_dir().join(format!("drip-aar-{}-{id}", std::process::id()));
+                fs::create_dir_all(&dir).map_err(|error| format!("{}: {error}", dir.display()))?;
+                scope.temp.push(dir.clone());
+                let out = Command::new("jar")
+                    .arg("xf")
+                    .arg(&abs)
+                    .args(&entries)
+                    .current_dir(&dir)
+                    .output()
+                    .map_err(|error| format!("`jar` doesn't run: {error}\n  Fix: install a JDK"))?;
+                if !out.status.success() {
+                    let why = String::from_utf8_lossy(&out.stderr);
+                    return Err(format!("`jar` couldn't unpack {raw}: {}", why.trim()));
+                }
+                for entry in &entries {
+                    let extracted = dir.join(entry);
+                    if !extracted.is_file() {
+                        return Err(format!("{raw} didn't unpack `{entry}`"));
+                    }
+                    scope.paths.push(extracted);
+                }
+            } else {
+                return Err(format!(
+                    "{raw} isn't a `.jar` or `.aar` file\n  Fix: pass a `.jar` or `.aar` library with `--jar`"
+                ));
+            }
+        }
+        Ok(scope)
+    }
+}
+
+/// Lists `classes.jar` and any `libs/*.jar` inside an `.aar` ZIP archive by reading its central directory.
+fn aar_entries(bytes: &[u8], label: &str) -> Result<Vec<String>, String> {
+    let bad = || format!("{label} isn't a valid `.aar` archive");
+    if bytes.len() < 22 {
+        return Err(bad());
+    }
+    let start = bytes.len().saturating_sub(22 + usize::from(u16::MAX));
+    let mut eocd = None;
+    for at in (start..=bytes.len() - 22).rev() {
+        if &bytes[at..at + 4] == b"PK\x05\x06" {
+            let comment = usize::from(u16::from_le_bytes([bytes[at + 20], bytes[at + 21]]));
+            if at + 22 + comment == bytes.len() {
+                eocd = Some(at);
+                break;
+            }
+        }
+    }
+    let eocd = eocd.ok_or_else(bad)?;
+    let count = usize::from(u16::from_le_bytes([bytes[eocd + 10], bytes[eocd + 11]]));
+    let size = u32::from_le_bytes(bytes[eocd + 12..eocd + 16].try_into().unwrap()) as usize;
+    let offset = u32::from_le_bytes(bytes[eocd + 16..eocd + 20].try_into().unwrap()) as usize;
+    let end = offset.checked_add(size).ok_or_else(bad)?;
+    if end > bytes.len() {
+        return Err(bad());
+    }
+    let mut has_classes = false;
+    let mut libs = BTreeSet::new();
+    let mut at = offset;
+    for _ in 0..count {
+        if at + 46 > end || &bytes[at..at + 4] != b"PK\x01\x02" {
+            return Err(bad());
+        }
+        let name_len = usize::from(u16::from_le_bytes([bytes[at + 28], bytes[at + 29]]));
+        let extra_len = usize::from(u16::from_le_bytes([bytes[at + 30], bytes[at + 31]]));
+        let comment_len = usize::from(u16::from_le_bytes([bytes[at + 32], bytes[at + 33]]));
+        let next = at
+            .checked_add(46)
+            .and_then(|v| v.checked_add(name_len))
+            .and_then(|v| v.checked_add(extra_len))
+            .and_then(|v| v.checked_add(comment_len))
+            .ok_or_else(bad)?;
+        if next > end {
+            return Err(bad());
+        }
+        if let Ok(name) = std::str::from_utf8(&bytes[at + 46..at + 46 + name_len]) {
+            if name == "classes.jar" {
+                has_classes = true;
+            } else if let Some(rest) = name.strip_prefix("libs/")
+                && rest.ends_with(".jar")
+                && !rest.contains('/')
+                && !rest.contains('\\')
+                && !rest.contains("..")
+            {
+                libs.insert(name.to_string());
+            }
+        }
+        at = next;
+    }
+    let mut out = Vec::new();
+    if has_classes {
+        out.push("classes.jar".to_string());
+    }
+    out.extend(libs);
+    if out.is_empty() {
+        return Err(format!(
+            "{label} has no `classes.jar`\n  Fix: pass an `.aar` with compiled classes or a `.jar` file"
+        ));
+    }
+    Ok(out)
+}
+
+fn ask(names: &[String], boot: Option<&Path>, classpath: &[PathBuf]) -> Result<Vec<Class>, String> {
+    let mut cmd = Command::new("javap");
+    cmd.args(["-v", "-protected"]);
+    if let Some(jar) = boot {
+        // With only a class path, `java.util.Map` would be the one of the JDK, which has more than Android's.
+        cmd.arg("-bootclasspath").arg(jar);
+    }
+    if !classpath.is_empty() {
+        let joined =
+            std::env::join_paths(classpath).map_err(|error| format!("bad class path: {error}"))?;
+        cmd.arg("-classpath").arg(joined);
+    }
+    let out = cmd.args(names).output();
     let out = out.map_err(|error| {
         format!("`javap` doesn't run: {error}\n  Fix: install a JDK. Building an app needs one too")
     })?;
@@ -209,40 +371,49 @@ fn ask(names: &[String], jar: &Path) -> Result<Vec<Class>, String> {
 }
 
 /// These, and then all of them with what stands above them.
-fn classes(names: &[String], platform: &Path) -> Result<(Vec<Class>, Vec<Class>), String> {
-    let jar = platform.join("android.jar");
-    let mut classes = ask(names, &jar)?;
+fn classes(
+    names: &[String],
+    platform: Option<&Path>,
+    extra: &[PathBuf],
+) -> Result<(Vec<Class>, Vec<Class>), String> {
+    let boot = platform.map(|it| it.join("android.jar"));
+    let mut classes = ask(names, boot.as_deref(), extra)?;
     for name in names {
         if !classes.iter().any(|it| it.name == *name) {
+            let searched = boot
+                .iter()
+                .chain(extra)
+                .map(|it| it.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
             return Err(format!(
-                "{} has no class `{name}`\n  Fix: write its whole name, such as `android.webkit.WebView`. One inside of another has a `$`",
-                jar.display()
+                "{searched} has no class `{name}`\n  Fix: write its whole name, such as `android.webkit.WebView`. One inside of another has a `$`"
             ));
         }
     }
-    let versions = platform.join("data/api-versions.xml");
-    let versions = fs::read_to_string(&versions)
-        .map_err(|error| format!("{}: {error}", versions.display()))?;
-    for class in &mut classes {
-        read::since(class, &versions);
+    if let Some(platform) = platform {
+        let versions = platform.join("data/api-versions.xml");
+        let versions = fs::read_to_string(&versions)
+            .map_err(|error| format!("{}: {error}", versions.display()))?;
+        for class in &mut classes {
+            read::since(class, &versions);
+        }
     }
     // What stands above them, once each.
     let mut above: Vec<Class> = vec![];
+    let mut tried: BTreeSet<String> = names.iter().cloned().collect();
     loop {
         let all = classes.iter().chain(&above);
-        let known: BTreeSet<&str> = all.clone().map(|it| &*it.name).collect();
         let next: BTreeSet<String> = all.flat_map(|it| it.above.iter().cloned()).collect();
         let next: Vec<String> = next
             .into_iter()
-            .filter(|it| !known.contains(&**it) && it != "java.lang.Object")
+            .filter(|it| !tried.contains(it) && it != "java.lang.Object")
             .collect();
         if next.is_empty() {
             break;
         }
-        let found = ask(&next, &jar)?;
-        if found.is_empty() {
-            break;
-        }
+        tried.extend(next.iter().cloned());
+        let found = ask(&next, boot.as_deref(), extra)?;
         above.extend(found);
     }
     // Some of those that somebody asked for can stand above others.

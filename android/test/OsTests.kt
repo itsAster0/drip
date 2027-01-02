@@ -21,6 +21,7 @@ import org.json.JSONObject
 import plugin.notices_android.NoticesBoot
 import plugin.os.Do
 import plugin.os.Keep
+import plugin.os.Kept
 import plugin.os.Listener
 import plugin.os.OsAnswer
 import plugin.os.Reply
@@ -690,6 +691,182 @@ val osTests: List<Pair<String, World.() -> Unit>> = listOf(
             notices.cancelAll()
             dePrefs.edit().clear().commit()
             wipedPrefs.edit().clear().commit()
+        }
+    },
+    "browse: Os.kept lists live objects by class and owner" to {
+        shows("line onMessage hello from /first")
+        val app = activity.engine.plugins!!.app
+        val rooms = Rooms.of(app)
+        // Keep one object in the app/events room and one in an active Os.hear room alongside the mounted Place view.
+        press("Keep")
+        until("the kept rect") { "box" in rooms.names.keys }
+        val hearId = 999_999L
+        app.begins(hearId)
+        val runs = Value.Hears(Listener("java.lang.Runnable", emptyList(), emptyList(), "", listOf(Reply("run()", emptyList(), listOf(Value.Words("yes")), null, 0, null))))
+        OsAnswer(app).hear(
+            drip.plugin.Tries(hearId, app, "os.Os.hear", false, drip.plugin.Kinds.list(ValueKind)),
+            listOf(Value.Kept(Keep("pending", runs, false))),
+            false,
+            emptyList(),
+        )
+        until("the hear object") { "pending" in rooms.names.keys }
+
+        press("Kept")
+        until("the kept listing") { renderer.view.words().any { it.startsWith("kept ") && "box:android.graphics.Rect:app" in it } }
+        val line = renderer.view.words().first { it.startsWith("kept ") }
+        check("box:android.graphics.Rect:app" in line) { line }
+        check("page:android.webkit.WebView:view:" in line) { line }
+        check("ports:[Landroid.webkit.WebMessagePort;:view:" in line) { line }
+        check("pending:" in line && ":hear:" in line) { line }
+
+        // Direct Rooms.kept() matches the exact entries.
+        val snapshot = main { rooms.kept() }
+        check(Kept("box", "android.graphics.Rect", "app") in snapshot) { "$snapshot" }
+        check(snapshot.any { it.name == "page" && it.type == "android.webkit.WebView" && it.owner.startsWith("view:") }) { "$snapshot" }
+        check(snapshot.any { it.name == "pending" && it.owner.startsWith("hear:") }) { "$snapshot" }
+
+        // Cancelling the Os.hear call drops its kept object immediately.
+        app.cancelled(hearId)
+        until("the hear object to drop") { rooms.kept().none { it.name == "pending" } }
+        press("Kept")
+        until("pending gone from UI") { renderer.view.words().any { it.startsWith("kept ") && "pending:" !in it } }
+
+        // Unmounting the Place view drops all objects owned by that view while keeping app-owned ones.
+        press("Toggle")
+        until("no web view") { web() == null }
+        press("Kept")
+        until("view objects gone from UI") { renderer.view.words().any { it == "kept box:android.graphics.Rect:app" } }
+        same(listOf(Kept("box", "android.graphics.Rect", "app")), main { rooms.kept() }, "only app object remains")
+
+        // Dropping the app-owned object leaves none.
+        press("Drop")
+        press("Kept")
+        until("no kept objects") { renderer.view.words().any { it == "kept none" } }
+        same(emptyList<Kept>(), main { rooms.kept() }, "all kept objects dropped")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+    "site: X-Requested-With allowlist hides app name on Android 9+" to {
+        shows("says begins")
+        // An app that doesn't allow android.webkit cannot call web_requested_with.
+        val deniedApp = drip.plugin.App(activity.applicationContext).apply {
+            names = drip.plugin.AndroidNames(emptyList(), emptyList(), emptyList())
+        }
+        val deniedRoom = Rooms.of(deniedApp).events
+        val deniedWhy = runCatching {
+            main { deniedRoom.work(make("web_requested_with", Value.Nothing, Value.Many(emptyList()))) }
+        }.exceptionOrNull()?.let(deniedRoom::why).orEmpty()
+        check("the app doesn't allow `android.webkit.WebSettings`" in deniedWhy) { deniedWhy }
+
+        // Spin up a local loopback HTTP server to inspect the actual X-Requested-With header sent by WebView.
+        val seen = java.util.concurrent.ConcurrentHashMap<String, String>()
+        val errors = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val server = java.net.ServerSocket(0, 8, java.net.InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
+        val port = server.localPort
+        val serving = java.util.concurrent.atomic.AtomicBoolean(true)
+        val thread = Thread {
+            while (serving.get()) {
+                val sock = try { server.accept() } catch (_: java.io.IOException) { break }
+                try {
+                    sock.use { s ->
+                        val reader = s.getInputStream().bufferedReader()
+                        val first = reader.readLine() ?: return@use
+                        val path = first.split(' ').getOrNull(1) ?: "/"
+                        var header = "<absent>"
+                        while (true) {
+                            val h = reader.readLine() ?: break
+                            if (h.isEmpty()) break
+                            if (h.startsWith("x-requested-with:", ignoreCase = true)) {
+                                header = h.substringAfter(':').trim()
+                            }
+                        }
+                        seen[path] = header
+                        val body = "<title>Ok</title>"
+                        val reply = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body"
+                        s.getOutputStream().write(reply.toByteArray())
+                        s.getOutputStream().flush()
+                    }
+                } catch (_: java.io.IOException) {
+                }
+            }
+        }.apply { isDaemon = true; start() }
+
+        val room = room()
+        val makeWv = Value.Kept(Keep("req_test", make("android.webkit.WebView.new(android.content.Context)", Value.Here), true))
+        val wv = Value.Kept(Keep("req_test", Value.Nothing, false))
+        val settings = call(wv, "android.webkit.WebView.getSettings()")
+        var attached: WebView? = null
+        try {
+            attached = main {
+                (room.work(makeWv) as WebView).also { view ->
+                    view.webViewClient = object : android.webkit.WebViewClient() {
+                        override fun onReceivedError(
+                            v: WebView,
+                            req: android.webkit.WebResourceRequest,
+                            err: android.webkit.WebResourceError,
+                        ) {
+                            errors += "${req.url} -> ${err.errorCode} ${err.description}"
+                        }
+                    }
+                    (activity.window.decorView as ViewGroup).addView(view, ViewGroup.LayoutParams(10, 10))
+                }
+            }
+            // Helper to read back the allowlist from Chromium WebView's boundary interface.
+            fun currentAllowList(): Set<String>? = main {
+                runCatching {
+                    val loader = WebView.getWebViewClassLoader()
+                    fun ask(whom: Any?, type: String, name: String, vararg inputs: Any): Any? {
+                        val method = loader.loadClass("org.chromium.support_lib_boundary.${type}BoundaryInterface")
+                            .methods.first { it.name == name }
+                        return (whom as java.lang.reflect.InvocationHandler).invoke(whom, method, inputs)
+                    }
+                    val factory = loader.loadClass("org.chromium.support_lib_glue.SupportLibReflectionUtil")
+                        .getDeclaredMethod("createWebViewProviderFactory").invoke(null)
+                    val converter = ask(factory, "WebViewProviderFactory", "getWebkitToCompatConverter")
+                    val more = ask(converter, "WebkitToCompatConverter", "convertSettings", attached!!.settings)
+                    @Suppress("UNCHECKED_CAST")
+                    (ask(more, "WebSettings", "getRequestedWithHeaderOriginAllowList") as? Set<String>)
+                }.getOrNull()
+            }
+
+            // Empty allowlist: sets WebSettings allowlist to empty and hides X-Requested-With when enforced by WebView.
+            val supported = main { room.work(make("web_requested_with", settings, Value.Many(emptyList()))) } as Boolean
+            if (supported) {
+                same(emptySet<String>(), currentAllowList(), "empty allowlist stored in WebSettings")
+                main { room.work(call(wv, "android.webkit.WebView.loadUrl(java.lang.String)", Value.Words("http://127.0.0.1:$port/hidden"))) }
+                until("hidden request (errors=$errors)") { seen.containsKey("/hidden") }
+
+                // Setting an explicit allowlist stores the origins in WebSettings.
+                val origin = "http://127.0.0.1:$port"
+                val allowedOk = main {
+                    room.work(make("web_requested_with", settings, Value.Many(listOf(Value.Words(origin), Value.Words("https://example.com")))))
+                } as Boolean
+                same(true, allowedOk, "allowlist update")
+                same(setOf(origin, "https://example.com"), currentAllowList(), "updated allowlist stored in WebSettings")
+
+                // When the WebView version enforces XRW suppression (Chromium 115+ / Finch enabled), verify allowlisting restores the header.
+                if (seen["/hidden"] == "<absent>") {
+                    main { room.work(call(wv, "android.webkit.WebView.loadUrl(java.lang.String)", Value.Words("http://127.0.0.1:$port/allowed"))) }
+                    until("allowed request (errors=$errors)") { seen.containsKey("/allowed") }
+                    same(activity.packageName, seen["/allowed"], "X-Requested-With sent for allowlisted origin")
+                }
+
+                // Invalid origin rule returns false safely instead of throwing.
+                val badOk = main {
+                    room.work(make("web_requested_with", settings, Value.Many(listOf(Value.Words("not a valid origin")))))
+                } as Boolean
+                same(false, badOk, "invalid origin returns false")
+            }
+            android.util.Log.i("drip", "web_requested_with supported=$supported hidden=${seen["/hidden"]}")
+            same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+        } finally {
+            serving.set(false)
+            runCatching { server.close() }
+            thread.interrupt()
+            main {
+                attached?.let { (it.parent as? ViewGroup)?.removeView(it) }
+                room.work(call(wv, "android.webkit.WebView.destroy()"))
+                room.work(make("drop", Value.Words("req_test")))
+            }
         }
     },
 )

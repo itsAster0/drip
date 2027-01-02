@@ -2,8 +2,11 @@ package plugin.os
 
 import android.content.Context
 import android.os.Build
+import android.webkit.WebSettings
+import android.webkit.WebView
 import drip.plugin.App
 import java.lang.reflect.Array as Arrays
+import java.lang.reflect.InvocationHandler
 import java.util.WeakHashMap
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
@@ -14,11 +17,30 @@ import java.util.concurrent.atomic.AtomicLong
 internal class Rooms private constructor(val app: App) {
     /** Which room has kept something under a name. The newest one counts. */
     val names = ConcurrentHashMap<String, Room>()
+    /** Every room currently keeping at least one object alive. */
+    val active: MutableSet<Room> = ConcurrentHashMap.newKeySet()
     private val asked = ConcurrentHashMap<Long, ArrayBlockingQueue<Value>>()
     private val number = AtomicLong()
+    private val roomIds = AtomicLong()
+
+    fun nextOwner(kind: String) = "$kind:${roomIds.incrementAndGet()}"
 
     /** What an event of the script keeps. It stays until `drop`, or until the engine ends. */
-    val events = Room(this, null, app.context) { OsEvents(app).heard(it) }
+    val events = Room(this, null, app.context, "app") { OsEvents(app).heard(it) }
+
+    fun kept(): List<Kept> {
+        val all = LinkedHashSet<Room>(active.size + 1)
+        all += events
+        all += active
+        val out = ArrayList<Kept>()
+        for (room in all) {
+            for ((name, value) in room.kept) {
+                out += Kept(name, value.javaClass.name, room.owner)
+            }
+        }
+        out.sortWith(compareBy<Kept> { it.owner }.thenBy { it.name })
+        return out
+    }
 
     fun reply(number: Long, value: Value) {
         asked[number]?.offer(value)
@@ -49,7 +71,13 @@ internal class Rooms private constructor(val app: App) {
 }
 
 /** Does steps, and keeps what they keep: for one view, or for the events of the app when [context] is null. */
-internal class Room(val rooms: Rooms, private val context: Context?, private val base: Context, @Volatile var heard: (Heard) -> Unit) {
+internal class Room(
+    val rooms: Rooms,
+    private val context: Context?,
+    private val base: Context,
+    val owner: String = "app",
+    @Volatile var heard: (Heard) -> Unit,
+) {
     val kept = ConcurrentHashMap<String, Any>()
     private val app get() = rooms.app
 
@@ -100,11 +128,15 @@ internal class Room(val rooms: Rooms, private val context: Context?, private val
         val made = work(it.make, inputs)
         if (made == null) {
             // What was there before is no answer to a new question.
-            if (it.anew && kept.remove(it.name) != null) rooms.names.remove(it.name, this)
+            if (it.anew && kept.remove(it.name) != null) {
+                rooms.names.remove(it.name, this)
+                if (kept.isEmpty()) rooms.active -= this
+            }
             return null
         }
         if (made === TooNew) return made
         kept[it.name] = made
+        rooms.active += this
         rooms.names[it.name] = this
         return made
     }
@@ -112,12 +144,14 @@ internal class Room(val rooms: Rooms, private val context: Context?, private val
     private fun drop(name: String) {
         val room = rooms.names.remove(name) ?: return
         room.kept -= name
+        if (room.kept.isEmpty()) rooms.active -= room
     }
 
     /** Forgets everything. */
     fun empty() {
         for (name in kept.keys) rooms.names.remove(name, this)
         kept.clear()
+        rooms.active -= this
         heard = {}
     }
 
@@ -180,7 +214,41 @@ internal class Room(val rooms: Rooms, private val context: Context?, private val
             }
             "hide" -> Hidden(one(0))
             "drop" -> drop(one(0) as String)
+            "web_requested_with" -> {
+                rooms.may("android.webkit.WebSettings")
+                val settings = one(0) as? WebSettings ?: throw Step(it.name, Wrong("it needs a `WebSettings`"))
+                val origins = (one(1) as? Collection<*>)?.mapTo(LinkedHashSet()) { it.toString() }
+                    ?: throw Step(it.name, Wrong("it needs a list"))
+                From28.requestedWith(settings, origins)
+            }
             else -> throw Step(it.name, Wrong("the bridge has no such word"))
+        }
+    }
+}
+
+/** Calls Chromium WebView's boundary interface directly on Android 9+ so apps need no `androidx.webkit` dependency. */
+private object From28 {
+    fun requestedWith(settings: WebSettings, origins: Set<String>): Boolean {
+        if (Build.VERSION.SDK_INT < 28) return false
+        return try {
+            val loader = WebView.getWebViewClassLoader()
+            fun ask(whom: Any?, type: String, name: String, vararg inputs: Any): Any? {
+                val method = loader.loadClass("org.chromium.support_lib_boundary.${type}BoundaryInterface")
+                    .methods.first { it.name == name }
+                return (whom as InvocationHandler).invoke(whom, method, inputs)
+            }
+            val factory = loader.loadClass("org.chromium.support_lib_glue.SupportLibReflectionUtil")
+                .getDeclaredMethod("createWebViewProviderFactory").invoke(null)
+            val features = ask(factory, "WebViewProviderFactory", "getSupportedFeatures") as? Array<*>
+            if (features == null || "REQUESTED_WITH_HEADER_ALLOW_LIST" !in features) return false
+            val converter = ask(factory, "WebViewProviderFactory", "getWebkitToCompatConverter")
+            val more = ask(converter, "WebkitToCompatConverter", "convertSettings", settings)
+            ask(more, "WebSettings", "setRequestedWithHeaderOriginAllowList", origins)
+            true
+        } catch (_: Exception) {
+            false
+        } catch (_: LinkageError) {
+            false
         }
     }
 }

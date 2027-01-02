@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import drip.plugin.App
+import drip.plugin.Call
 import drip.plugin.Error
 import drip.plugin.Home
 import drip.plugin.Tries
@@ -20,7 +21,7 @@ class OsAnswer(private val app: App) : Os {
 
     override fun hear(call: Tries<List<Value>>, steps: List<Value>, apart: Boolean, over: List<Value>) {
         // A room of its own, so what a listener in it hears is the answer. Only the first one counts.
-        val room = Room(rooms, null, app.context) {}
+        val room = Room(rooms, null, app.context, rooms.nextOwner("hear")) {}
         val ended = AtomicBoolean()
         var began = false
         fun close() = synchronized(room) {
@@ -118,6 +119,8 @@ class OsAnswer(private val app: App) : Os {
     }
 
     override fun reply(number: Long, give: Value) = rooms.reply(number, give)
+
+    override fun kept(call: Call<List<Kept>>) = call.main { call.done(rooms.kept()) }
 
     private val line by lazy {
         // fixed: only how long an idle thread stays, which nobody notices
