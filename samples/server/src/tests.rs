@@ -2203,16 +2203,33 @@ impl DashServer {
     }
 
     fn yes(&self, cookie: &str, page: &DashGot) -> DashGot {
-        let (token, seen, change) = (
-            page.field("token"),
-            page.field("seen"),
-            page.field("change"),
-        );
-        self.post(
-            "/in.example/do",
-            cookie,
-            &[("token", &token), ("seen", &seen), ("change", &change)],
-        )
+        let token = page.field("token");
+        let seen = page.field("seen");
+        let names = [
+            "what",
+            "channel",
+            "release",
+            "share",
+            "rule",
+            "steps",
+            "at",
+            "ttl",
+            "take_back",
+            "reason",
+            "rule_seen",
+            "switch",
+            "switch_seen",
+            "value",
+        ];
+        let stored: Vec<(&str, String)> = names
+            .iter()
+            .filter_map(|name| Some((*name, page.maybe_field(name)?)))
+            .collect();
+        let mut fields: Vec<(&str, &str)> = vec![("token", &token), ("seen", &seen)];
+        for (name, value) in &stored {
+            fields.push((name, value));
+        }
+        self.post("/in.example/do", cookie, &fields)
     }
 
     fn does(&self, cookie: &str, fields: &[(&str, &str)]) -> DashGot {
@@ -2453,13 +2470,12 @@ fn the_dashboard_pages_show_channels_releases_and_previews_and_their_buttons_cha
     }
     assert_eq!(test_seen(&real.core, app), before);
     // Only the token holder can act; foreign pages and bad tokens can't.
-    let ask = real.ask(&cookie, &page, &[("what", "stop"), ("channel", "main")]);
-    let (token, seen, change) = (page.field("token"), page.field("seen"), ask.field("change"));
+    let (token, seen) = (page.field("token"), page.field("seen"));
     assert_eq!(
         real.post(
             "/in.example/do",
             &cookie,
-            &[("seen", &seen), ("change", &change)]
+            &[("seen", &seen), ("what", "stop"), ("channel", "main")]
         )
         .status,
         403
@@ -2471,15 +2487,28 @@ fn the_dashboard_pages_show_channels_releases_and_previews_and_their_buttons_cha
         &dash_form(&[("token", &token), ("seen", &seen), ("what", "stop")]),
     );
     assert_eq!(foreign.status, 403);
-    for bad in ["", "step main", "release 00", "stop main\n"] {
-        let got = real.post(
-            "/in.example/do",
-            &cookie,
-            &[("token", &token), ("seen", &seen), ("change", bad)],
-        );
+    for bad in [
+        vec![],
+        vec![("what", "step"), ("channel", "main")],
+        vec![
+            ("what", "give"),
+            ("channel", "main"),
+            ("release", "00"),
+            ("share", "100"),
+        ],
+        vec![
+            ("what", "give"),
+            ("channel", "main"),
+            ("release", "x"),
+            ("share", "100"),
+        ],
+    ] {
+        let mut fields = vec![("token", token.as_str()), ("seen", seen.as_str())];
+        fields.extend(bad);
+        let got = real.post("/in.example/do", &cookie, &fields);
         assert!(
             got.status == 400 || got.status == 422,
-            "{bad}: {}",
+            "{fields:?}: {}",
             got.status
         );
     }
@@ -2710,7 +2739,7 @@ fn without_the_counts_or_stop_bad_parts_their_pages_and_links_are_gone() {
         .register("in.example", key.clone(), second)
         .unwrap()
         .seen;
-    publish_build(&core, &keys, "in.example", &key, seen);
+    let (app_seen, _) = publish_build(&core, &keys, "in.example", &key, seen);
     let mut settings = Settings::read(&home).unwrap();
     settings.listen = "127.0.0.1:0".parse().unwrap();
     let setup = Setup::with_core(settings, core).unwrap();
@@ -2741,6 +2770,24 @@ fn without_the_counts_or_stop_bad_parts_their_pages_and_links_are_gone() {
         );
         assert_eq!(got.status, 404, "{}: {}", path, got.body);
     }
+    let token_field = page.field("token");
+    let seen_field = app_seen.to_string();
+    let rule = dash_web(
+        address,
+        "POST /ext/dashboard/in.example/do",
+        &format!("{DASH_OWN}{cookie}"),
+        &dash_form(&[
+            ("token", &token_field),
+            ("seen", &seen_field),
+            ("what", "rule"),
+            ("channel", "main"),
+            ("rule_seen", "0"),
+            ("rule", "on"),
+            ("take_back", "no"),
+            ("reason", "sneak"),
+        ]),
+    );
+    assert_eq!(rule.status, 404, "{}", rule.body);
 }
 
 #[test]

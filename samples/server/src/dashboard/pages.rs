@@ -108,6 +108,32 @@ impl Asks<'_> {
     }
 }
 
+/// The fields a form sends, carried unchanged to the confirmation page.
+const FORM_FIELDS: [&str; 14] = [
+    "what",
+    "channel",
+    "release",
+    "share",
+    "rule",
+    "steps",
+    "at",
+    "ttl",
+    "take_back",
+    "reason",
+    "rule_seen",
+    "switch",
+    "switch_seen",
+    "value",
+];
+
+fn form_hidden(out: &mut Page, form: &Form) {
+    for name in FORM_FIELDS {
+        if let Some(value) = form.get(name) {
+            put!(out; "<input type=\"hidden\" name=\"" (name) "\" value=\"" (value) "\">\n");
+        }
+    }
+}
+
 fn share_field(out: &mut Page, value: &str) {
     put!(out; "<label>Percent of its phones, such as 10, 50 after 6h, 100 after 1d\
         <input name=\"share\" value=\"" (value) "\" autocomplete=\"off\" required></label>\n");
@@ -302,8 +328,19 @@ fn channel_card(
         Some(going) => {
             if can_share {
                 if let Some(next) = going.then.first() {
+                    let next_shares = Shares {
+                        now: next.share,
+                        then: going.then[1..].to_vec(),
+                    };
+                    let hours = going
+                        .hours
+                        .map(|it| it.to_string())
+                        .unwrap_or_default();
                     asks.form(out, "next", |out| {
                         in_channel(out, name);
+                        put!(out; "<input type=\"hidden\" name=\"share\" value=\"" (next_shares.to_string()) "\">");
+                        put!(out; "<input type=\"hidden\" name=\"rule\" value=\"" (going.rule.to_string()) "\">");
+                        put!(out; "<input type=\"hidden\" name=\"steps\" value=\"" (hours) "\">");
                         put!(out; "<button class=\"main\">Go on to " (next.share) "% now</button>");
                     });
                 }
@@ -995,8 +1032,20 @@ fn switch_card(
                 });
                 if let Some(value) = current {
                     if let Some(step) = value.plan.shares.then.first() {
+                        let next_shares = Shares {
+                            now: step.share,
+                            then: value.plan.shares.then[1..].to_vec(),
+                        };
+                        let hours = value
+                            .plan
+                            .hours
+                            .map(|it| it.to_string())
+                            .unwrap_or_default();
                         asks.form(out, "switch-next", |out| {
                             switch_hidden(out, name, switch_seen);
+                            put!(out; "<input type=\"hidden\" name=\"share\" value=\"" (next_shares.to_string()) "\">");
+                            put!(out; "<input type=\"hidden\" name=\"rule\" value=\"" (value.plan.rule.to_string()) "\">");
+                            put!(out; "<input type=\"hidden\" name=\"steps\" value=\"" (hours) "\">");
                             put!(out; "<button>Go on to " (step.share) "% now</button>");
                         });
                     }
@@ -1156,244 +1205,7 @@ enum Wanted {
     },
 }
 
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        let _ = write!(out, "{byte:02x}");
-    }
-    out
-}
-
-fn unhex(text: &str) -> Option<Vec<u8>> {
-    if !text.len().is_multiple_of(2) {
-        return None;
-    }
-    let digit = |it: u8| char::from(it).to_digit(16);
-    text.as_bytes()
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| Some((digit(pair[0])? * 16 + digit(pair[1])?) as u8))
-        .collect()
-}
-
-fn escape_value(text: &str) -> String {
-    let mut out = String::new();
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.') {
-            out.push(char::from(byte));
-        } else {
-            use std::fmt::Write;
-            let _ = write!(out, "%{byte:02X}");
-        }
-    }
-    out
-}
-
-fn unescape_value(text: &str) -> Option<String> {
-    let mut bytes = vec![];
-    let mut rest = text.bytes();
-    while let Some(byte) = rest.next() {
-        if byte == b'%' {
-            let high = char::from(rest.next()?).to_digit(16)?;
-            let low = char::from(rest.next()?).to_digit(16)?;
-            bytes.push((high * 16 + low) as u8);
-        } else {
-            bytes.push(byte);
-        }
-    }
-    String::from_utf8(bytes).ok()
-}
-
 impl Wanted {
-    fn encode(&self) -> String {
-        match self {
-            Wanted::Create { channel } => format!("channel {channel}"),
-            Wanted::Give {
-                channel,
-                release,
-                rollout,
-            } => format!("give {channel} {release} {}", rollout.encode()),
-            Wanted::Share { channel, rollout } => format!("share {channel} {}", rollout.encode()),
-            Wanted::Defaults { channel, rollout } => {
-                format!("new {channel} {}", rollout.encode())
-            }
-            Wanted::Stop { channel } => format!("stop {channel}"),
-            Wanted::Revert { channel, release } => format!("revert {channel} {release}"),
-            Wanted::Cancel { channel } => format!("cancel {channel}"),
-            Wanted::Preview { channel, ttl } => format!("preview {channel} {}", shown_span(*ttl)),
-            Wanted::Expire { channel } => format!("expire {channel}"),
-            Wanted::Rule {
-                channel,
-                guard,
-                take_back,
-                rule_seen,
-                reason,
-            } => format!(
-                "rule {channel} {} {rule_seen} {} {} {} {}",
-                if *take_back { "yes" } else { "no" },
-                guard.map_or(0, |guard| guard.percent),
-                guard.map_or(0, |guard| guard.times),
-                guard.map_or(0, |guard| guard.from),
-                escape_value(reason)
-            ),
-            Wanted::SwitchSet {
-                name,
-                switch_seen,
-                value,
-                rollout,
-            } => format!(
-                "switch-set {name} {switch_seen} {} {}",
-                hex(&crate::switches::wire(value)),
-                hex(rollout.encode().as_bytes())
-            ),
-            Wanted::SwitchStop { name, switch_seen } => {
-                format!("switch-stop {name} {switch_seen}")
-            }
-            Wanted::SwitchCancel { name, switch_seen } => {
-                format!("switch-cancel {name} {switch_seen}")
-            }
-        }
-    }
-
-    fn decode(text: &str) -> Option<Self> {
-        if text.is_empty() || text.contains(['\n', '\r']) || text.trim() != text {
-            return None;
-        }
-        let (word, rest) = text.split_once(' ')?;
-        let parse_release = |text: &str| text.parse::<u64>().ok();
-        match word {
-            "channel" => Some(Wanted::Create {
-                channel: rest.to_string(),
-            }),
-            "give" => {
-                let (channel, rest) = rest.split_once(' ')?;
-                let (release, rollout) = rest.split_once(' ')?;
-                Some(Wanted::Give {
-                    channel: channel.into(),
-                    release: parse_release(release)?,
-                    rollout: Rollout::decode(rollout)?,
-                })
-            }
-            "share" => {
-                let (channel, rollout) = rest.split_once(' ')?;
-                Some(Wanted::Share {
-                    channel: channel.into(),
-                    rollout: Rollout::decode(rollout)?,
-                })
-            }
-            "new" => {
-                let (channel, rollout) = rest.split_once(' ')?;
-                let rollout = Rollout::decode(rollout)?;
-                if rollout.at.is_some() {
-                    return None;
-                }
-                Some(Wanted::Defaults {
-                    channel: channel.into(),
-                    rollout,
-                })
-            }
-            "stop" => Some(Wanted::Stop {
-                channel: rest.into(),
-            }),
-            "revert" => {
-                let (channel, release) = rest.split_once(' ')?;
-                Some(Wanted::Revert {
-                    channel: channel.into(),
-                    release: parse_release(release)?,
-                })
-            }
-            "cancel" => Some(Wanted::Cancel {
-                channel: rest.into(),
-            }),
-            "preview" => {
-                let (channel, ttl_text) = rest.split_once(' ')?;
-                let ttl = span(ttl_text).filter(|it| (3_600..=90 * 86_400).contains(it))?;
-                (shown_span(ttl) == ttl_text).then_some(Wanted::Preview {
-                    channel: channel.into(),
-                    ttl,
-                })
-            }
-            "expire" => Some(Wanted::Expire {
-                channel: rest.into(),
-            }),
-            "rule" => {
-                let mut parts = rest.split(' ');
-                let channel = parts.next()?;
-                let take_back = match parts.next()? {
-                    "yes" => true,
-                    "no" => false,
-                    _ => return None,
-                };
-                let rule_seen = parts.next()?.parse().ok()?;
-                let percent: u64 = parts.next()?.parse().ok()?;
-                let times: u64 = parts.next()?.parse().ok()?;
-                let from: u64 = parts.next()?.parse().ok()?;
-                let reason = unescape_value(parts.next()?)?;
-                if parts.next().is_some() {
-                    return None;
-                }
-                let guard = if percent == 0 && times == 0 && from == 0 {
-                    None
-                } else {
-                    crate::stop_bad::read_guard(&format!("{percent}% {times}x from {from}")).ok()?
-                };
-                Some(Wanted::Rule {
-                    channel: channel.into(),
-                    guard,
-                    take_back,
-                    rule_seen,
-                    reason,
-                })
-            }
-            "switch-set" => {
-                let mut parts = rest.split(' ');
-                let name = parts.next()?;
-                let switch_seen = parts.next()?.parse().ok()?;
-                let value_bytes = unhex(parts.next()?)?;
-                let mut rest_bytes = value_bytes.as_slice();
-                let value = crate::switches::read_value(&mut rest_bytes)?;
-                if !rest_bytes.is_empty() {
-                    return None;
-                }
-                let plan_bytes = unhex(parts.next()?)?;
-                let plan = String::from_utf8(plan_bytes).ok()?;
-                let rollout = Rollout::decode(&plan)?;
-                if parts.next().is_some() {
-                    return None;
-                }
-                Some(Wanted::SwitchSet {
-                    name: name.into(),
-                    switch_seen,
-                    value,
-                    rollout,
-                })
-            }
-            "switch-stop" => {
-                let (name, switch_seen) = rest.split_once(' ')?;
-                if switch_seen.contains(' ') {
-                    return None;
-                }
-                Some(Wanted::SwitchStop {
-                    name: name.into(),
-                    switch_seen: switch_seen.parse().ok()?,
-                })
-            }
-            "switch-cancel" => {
-                let (name, switch_seen) = rest.split_once(' ')?;
-                if switch_seen.contains(' ') {
-                    return None;
-                }
-                Some(Wanted::SwitchCancel {
-                    name: name.into(),
-                    switch_seen: switch_seen.parse().ok()?,
-                })
-            }
-            _ => None,
-        }
-    }
-
     fn channel(&self) -> &str {
         match self {
             Wanted::Create { channel }
@@ -1494,6 +1306,9 @@ fn wanted(
         return wanted_switch(dash, context, app, what, form);
     }
     if what == "rule" {
+        if !dash.has_stop {
+            return Err((404, "There is nothing here".into()));
+        }
         let channel = field(form, "channel")?.to_string();
         if !state.channels.contains_key(&channel) {
             return Err((422, format!("There is no channel `{channel}`")));
@@ -1553,27 +1368,39 @@ fn wanted(
             },
         },
         "next" => {
-            let Some(going) = state
-                .channels
-                .get(&channel)
-                .and_then(|channel| channel.going.as_ref())
-            else {
-                return Err((422, format!("`{channel}` has no plan")));
-            };
-            let Some((next, then)) = going.then.split_first() else {
-                return Err((422, format!("`{channel}` has no plan")));
-            };
-            Wanted::Share {
-                channel,
-                rollout: Rollout {
-                    shares: Shares {
-                        now: next.share,
-                        then: then.to_vec(),
+            if form.contains_key("share") {
+                Wanted::Share {
+                    channel,
+                    rollout: Rollout {
+                        shares: shares()?,
+                        rule: opt_rule(form, Rule::all())?,
+                        hours: opt_steps(form, None)?,
+                        at: None,
                     },
-                    rule: going.rule.clone(),
-                    hours: going.hours,
-                    at: None,
-                },
+                }
+            } else {
+                let Some(going) = state
+                    .channels
+                    .get(&channel)
+                    .and_then(|channel| channel.going.as_ref())
+                else {
+                    return Err((422, format!("`{channel}` has no plan")));
+                };
+                let Some((next, then)) = going.then.split_first() else {
+                    return Err((422, format!("`{channel}` has no plan")));
+                };
+                Wanted::Share {
+                    channel,
+                    rollout: Rollout {
+                        shares: Shares {
+                            now: next.share,
+                            then: then.to_vec(),
+                        },
+                        rule: going.rule.clone(),
+                        hours: going.hours,
+                        at: None,
+                    },
+                }
             }
         }
         "share" => Wanted::Share {
@@ -1637,10 +1464,7 @@ fn wanted_switch(
         .parse()
         .map_err(|_| (400, "This isn't a request that this server reads".into()))?;
     let log = crate::switches::values(&dash.switch_own, app).map_err(|why| (500, why))?;
-    let (current_seen, switches) = crate::switches::read(&log).map_err(problem_pair)?;
-    if current_seen != switch_seen {
-        return Err((409, "The switches have changed. Look again".into()));
-    }
+    let (_, switches) = crate::switches::read(&log).map_err(problem_pair)?;
     let declarations = crate::switches::declarations(&dash.core, app).map_err(problem_pair)?;
     use crate::switches::{Action, Edit};
     let action = match what {
@@ -1674,32 +1498,50 @@ fn wanted_switch(
             .map_err(|why| (422, why))?
         }
         "switch-next" => {
-            let shares = &switches
-                .values
-                .get(&name)
-                .and_then(|setting| setting.live.as_ref())
-                .ok_or((422, format!("`{name}` has no plan to go on with")))?
-                .plan
-                .shares;
-            let (first, then) = shares
-                .then
-                .split_first()
-                .ok_or((422, format!("`{name}` has no plan to go on with")))?;
-            let next = Shares {
-                now: first.share,
-                then: then.to_vec(),
+            if let Some(share) = form.get("share") {
+                let share = share.trim();
+                let rule = form.get("rule").map(|it| it.trim());
+                let steps = form.get("steps").map(|it| it.trim());
+                crate::switches::edit_action(
+                    &declarations,
+                    &switches,
+                    &name,
+                    Edit {
+                        share: Some(share),
+                        rule,
+                        steps,
+                        ..Edit::default()
+                    },
+                )
+                .map_err(|why| (422, why))?
+            } else {
+                let shares = &switches
+                    .values
+                    .get(&name)
+                    .and_then(|setting| setting.live.as_ref())
+                    .ok_or((422, format!("`{name}` has no plan to go on with")))?
+                    .plan
+                    .shares;
+                let (first, then) = shares
+                    .then
+                    .split_first()
+                    .ok_or((422, format!("`{name}` has no plan to go on with")))?;
+                let next = Shares {
+                    now: first.share,
+                    then: then.to_vec(),
+                }
+                .to_string();
+                crate::switches::edit_action(
+                    &declarations,
+                    &switches,
+                    &name,
+                    Edit {
+                        share: Some(&next),
+                        ..Edit::default()
+                    },
+                )
+                .map_err(|why| (422, why))?
             }
-            .to_string();
-            crate::switches::edit_action(
-                &declarations,
-                &switches,
-                &name,
-                Edit {
-                    share: Some(&next),
-                    ..Edit::default()
-                },
-            )
-            .map_err(|why| (422, why))?
         }
         "switch-all" => crate::switches::edit_action(
             &declarations,
@@ -2287,9 +2129,9 @@ fn before_inner(
             bar(out, share);
         }
         put!(out; "<form class=\"ask\" method=\"post\" action=\"/ext/dashboard/" (app) "/do\">\n\
-            <input type=\"hidden\" name=\"token\" value=\"" (here.token()) "\"><input type=\"hidden\" name=\"seen\" value=\"" (current) "\">\
-            <input type=\"hidden\" name=\"change\" value=\"" (&wanted.encode()) "\">\n\
-            <button class=\"main\">Yes, do it</button> <a href=\"/ext/dashboard/" (app) (back) "\">No, go back</a>\n</form>\n</div>\n");
+            <input type=\"hidden\" name=\"token\" value=\"" (here.token()) "\"><input type=\"hidden\" name=\"seen\" value=\"" (current) "\">\n");
+        form_hidden(out, form);
+        put!(out; "<button class=\"main\">Yes, do it</button> <a href=\"/ext/dashboard/" (app) (back) "\">No, go back</a>\n</form>\n</div>\n");
     });
     Ok(page(200, text))
 }
@@ -2318,20 +2160,14 @@ fn change_inner(
         400,
         "This isn't a request that this server reads".to_string(),
     ))?;
-    let text = form.get("change").ok_or((
-        400,
-        "This isn't a request that this server reads".to_string(),
-    ))?;
-    let wanted = Wanted::decode(text).ok_or((
-        400,
-        "This isn't a request that this server reads".to_string(),
-    ))?;
     let core = &*dash.core;
     let apps: Vec<&str> = actor.apps.iter().map(String::as_str).collect();
     let channels: Vec<&str> = actor.channels.iter().map(String::as_str).collect();
     let context = core
         .context(&actor.name, &apps, &channels, &actor.actions)
         .map_err(trouble_pair)?;
+    let (_, _, state) = state_of(&context, app)?;
+    let wanted = wanted(dash, &context, app, &state, form)?;
     if let Some((name, switch_seen, action)) = switch_action(&wanted) {
         return change_switch(
             dash,
@@ -2353,7 +2189,6 @@ fn change_inner(
         reason,
     } = &wanted
     {
-        let (_, _, state) = state_of(&context, app)?;
         if !state.channels.contains_key(channel) {
             return Err((422, format!("There is no channel `{channel}`")));
         }
@@ -2424,7 +2259,7 @@ fn change_inner(
     } else {
         "changed from the dashboard"
     };
-    let (_, _, before) = state_of(&context, app)?;
+    let before = state;
     match context.change(app, seen, &channel, command, reason) {
         Ok(receipt) => {
             let line = done_line(&wanted, &before);

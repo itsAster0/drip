@@ -22,7 +22,7 @@ mod json;
 mod tests;
 
 pub(crate) use data::{
-    Action, Switches, details, fits, kind, names, read_value, shown, status, wire,
+    Action, Switches, details, fits, kind, names, shown, status,
 };
 pub use decl::Declarations;
 pub(crate) use edit::{Edit, declarations, edit_action};
