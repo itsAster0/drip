@@ -1,0 +1,115 @@
+/// How long ago, or how soon, as people say it: `just now`, `5 minutes ago`, `in 2 hours`, `yesterday`, `3 days ago`, `2 weeks ago`,
+/// `4 months ago`, `2 years ago`. Every text uses `tr(..)`, with `one:` for a single unit, so `texts/<lang>.txt` translates it.
+pub fn ago(when: time, now: time) -> text {
+  if when == now { return just_now() }
+  if when < now { return before(now - when) }
+  return after(when - now)
+}
+
+fn just_now() -> text { tr("just now") }
+
+fn before(gap: duration) -> text {
+  if gap < 1m { return just_now() }
+  if gap < 1h {
+    let n = floor(gap / 1m)
+    return tr("{n} minutes ago", one: "{n} minute ago")
+  }
+  if gap < 1d {
+    let n = floor(gap / 1h)
+    return tr("{n} hours ago", one: "{n} hour ago")
+  }
+  if gap < 2d { return tr("yesterday") }
+  let days = floor(gap / 1d)
+  if days < 7 {
+    let n = days
+    return tr("{n} days ago", one: "{n} day ago")
+  }
+  if days < 30 {
+    let n = div(days, 7)
+    return tr("{n} weeks ago", one: "{n} week ago")
+  }
+  if days < 365 {
+    let n = div(days, 30)
+    return tr("{n} months ago", one: "{n} month ago")
+  }
+  let n = div(days, 365)
+  return tr("{n} years ago", one: "{n} year ago")
+}
+
+fn after(gap: duration) -> text {
+  if gap < 1m { return just_now() }
+  if gap < 1h {
+    let n = floor(gap / 1m)
+    return tr("in {n} minutes", one: "in {n} minute")
+  }
+  if gap < 1d {
+    let n = floor(gap / 1h)
+    return tr("in {n} hours", one: "in {n} hour")
+  }
+  if gap < 2d { return tr("tomorrow") }
+  let days = floor(gap / 1d)
+  if days < 7 {
+    let n = days
+    return tr("in {n} days", one: "in {n} day")
+  }
+  if days < 30 {
+    let n = div(days, 7)
+    return tr("in {n} weeks", one: "in {n} week")
+  }
+  if days < 365 {
+    let n = div(days, 30)
+    return tr("in {n} months", one: "in {n} month")
+  }
+  let n = div(days, 365)
+  return tr("in {n} years", one: "in {n} year")
+}
+
+test "just now, for the same moment and the first minute" {
+  let now = "2026-01-01T12:00:00Z".time() else fail
+  check(ago(now, now) == "just now")
+  check(ago(now - 59s, now) == "just now")
+  check(ago(now + 59s, now) == "just now")
+}
+
+test "minutes and hours in both directions" {
+  let now = "2026-01-01T12:00:00Z".time() else fail
+  check(ago(now - 1m, now) == "1 minute ago")
+  check(ago(now - 5m, now) == "5 minutes ago")
+  check(ago(now - 59m, now) == "59 minutes ago")
+  check(ago(now - 1h, now) == "1 hour ago")
+  check(ago(now - 2h, now) == "2 hours ago")
+  check(ago(now + 1m, now) == "in 1 minute")
+  check(ago(now + 5m, now) == "in 5 minutes")
+  check(ago(now + 1h, now) == "in 1 hour")
+  check(ago(now + 2h, now) == "in 2 hours")
+}
+
+test "yesterday, tomorrow and days" {
+  let now = "2026-01-01T12:00:00Z".time() else fail
+  check(ago(now - 24h, now) == "yesterday")
+  check(ago(now - 47h, now) == "yesterday")
+  check(ago(now - 48h, now) == "2 days ago")
+  check(ago(now - 3d, now) == "3 days ago")
+  check(ago(now - 6d, now) == "6 days ago")
+  check(ago(now + 24h, now) == "tomorrow")
+  check(ago(now + 47h, now) == "tomorrow")
+  check(ago(now + 2d, now) == "in 2 days")
+  check(ago(now + 3d, now) == "in 3 days")
+}
+
+test "weeks, months and years in both directions" {
+  let now = "2026-01-01T12:00:00Z".time() else fail
+  check(ago(now - 7d, now) == "1 week ago")
+  check(ago(now - 14d, now) == "2 weeks ago")
+  check(ago(now - 29d, now) == "4 weeks ago")
+  check(ago(now - 30d, now) == "1 month ago")
+  check(ago(now - 120d, now) == "4 months ago")
+  check(ago(now - 365d, now) == "1 year ago")
+  check(ago(now - 730d, now) == "2 years ago")
+  check(ago(now + 7d, now) == "in 1 week")
+  check(ago(now + 14d, now) == "in 2 weeks")
+  check(ago(now + 30d, now) == "in 1 month")
+  check(ago(now + 120d, now) == "in 4 months")
+  check(ago(now + 365d, now) == "in 1 year")
+  check(ago(now + 730d, now) == "in 2 years")
+}

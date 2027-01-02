@@ -61,7 +61,7 @@ pub use parts::{Filled, Said, asks_for_parts, filled_in, parts_needed, texts_sai
 pub use rename::{Renamed, Renames};
 pub use screens_asked::{ScreenPart, ScreenWarning, check_screens, screen_checks};
 pub use show::{Half, Looked, Why, duration, quoted};
-pub use texts::{IN_TEXTS, Missing, ORIGINAL, Texts, missing, translate, untranslated};
+pub use texts::{IN_TEXTS, Missing, ORIGINAL, Texts, form_names, missing, translate, untranslated};
 pub use tree::AssetKind;
 pub use uses::{ignored, targets, warnings};
 

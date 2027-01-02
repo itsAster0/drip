@@ -41,6 +41,23 @@ fn passes(app: &str, files: &[&str], plugins: &[&str], count: usize) {
 }
 
 #[test]
+fn relative_time_reads_naturally() {
+    passes("ago", &["app.drip"], &["ago"], 2);
+}
+
+#[test]
+fn the_ago_plugin_passes_its_own_tests() {
+    let own = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let out = Command::new(env!("CARGO_BIN_EXE_drip"))
+        .current_dir(own)
+        .args(["test", "plugins/ago.drip"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+    assert!(said.ends_with("4 tests: 4 passed\n"), "{said}");
+}
+
+#[test]
 fn a_form_does_what_a_person_expects() {
     passes("forms", &["app.drip", "texts/de.txt"], &["form"], 11);
 }

@@ -1428,6 +1428,195 @@ fn texts_writes_what_is_missing() {
     assert_eq!(code, 1);
 }
 
+const TRANSLATED: &str = "fn main() -> text {\n  Language.use(\"de\")\n  let name = \"Asha\"\n  let n = 2\n  \
+    return \"{tr(\"Hello {name}\", about: \"greeting\")}{tr(\"{n} files\", one: \"One file\", about: \"in a folder\")}\"\n}\n";
+
+const GERMAN_TEXTS: &str = "Hello {name}\r\n  about greeting\r\n  = Hallo {name}\r\n\r\n\
+{n} files\r\n  about in a folder\r\n  one = Eine Datei\r\n  other = {n} Dateien\r\n\r\n\
+Quoted \"text\" \\{x\\} \\\\ and \\n line\r\n  = Angeführt \"Wert\" \\{x\\} \\\\ und \\n Zeile\r\n";
+
+#[test]
+fn texts_export_and_import_json_round_trip() {
+    let files = [("app.drip", TRANSLATED), ("texts/de.txt", GERMAN_TEXTS)];
+    let (folder, code, json) = drip(
+        "texts-json-round",
+        &files,
+        &["texts", "app.drip", "--export", "json"],
+    );
+    assert_eq!(code, 0, "{json}");
+    assert!(json.starts_with("{\n"), "{json}");
+    assert!(
+        json.contains("\"Hello {name}\\nabout greeting\": \"Hallo {name}\""),
+        "{json}"
+    );
+    assert!(
+        json.contains("\"{n} files\\nabout in a folder\": {"),
+        "{json}"
+    );
+    assert!(json.contains("\"one\": \"Eine Datei\""), "{json}");
+    assert!(json.contains("\"other\": \"{n} Dateien\""), "{json}");
+    assert!(json.contains("Quoted \\\"text\\\" \\\\{x\\\\}"), "{json}");
+
+    // Importing the export without changes leaves the file byte for byte as it was.
+    std::fs::write(folder.join("de.json"), &json).unwrap();
+    let (_, code, text) = drip(
+        "texts-json-round",
+        &[],
+        &["texts", "app.drip", "--import", "de.json"],
+    );
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("0 updated, 0 added"), "{text}");
+    assert_eq!(
+        std::fs::read_to_string(folder.join("texts/de.txt")).unwrap(),
+        GERMAN_TEXTS
+    );
+
+    // A translator changes one translation and adds another text.
+    let changed = json
+        .replace("Eine Datei", "Eine einzige Datei")
+        .replace("{n} Dateien", "{n} Dateien!")
+        .trim_end()
+        .strip_suffix('}')
+        .unwrap()
+        .to_string()
+        + ",\n  \"Fresh\": \"Neu\"\n}\n";
+    std::fs::write(folder.join("de.json"), changed).unwrap();
+    let (_, code, text) = drip(
+        "texts-json-round",
+        &[],
+        &["texts", "app.drip", "de", "--import", "de.json"],
+    );
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("1 updated, 1 added"), "{text}");
+    let after = std::fs::read_to_string(folder.join("texts/de.txt")).unwrap();
+    assert_eq!(
+        after,
+        GERMAN_TEXTS
+            .replace("one = Eine Datei\r\n", "one = Eine einzige Datei\r\n")
+            .replace("other = {n} Dateien\r\n", "other = {n} Dateien!\r\n")
+            + "\r\nFresh\r\n  = Neu\r\n"
+    );
+    let (_, code, text) = drip("texts-json-round", &[], &["run", "app.drip"]);
+    assert_eq!((code, text.as_str()), (0, "\"Hallo Asha2 Dateien!\"\n"));
+}
+
+#[test]
+fn texts_export_and_import_po_round_trip() {
+    let files = [("app.drip", TRANSLATED), ("texts/de.txt", GERMAN_TEXTS)];
+    let (folder, code, po) = drip(
+        "texts-po-round",
+        &files,
+        &["texts", "app.drip", "de", "--export", "po"],
+    );
+    assert_eq!(code, 0, "{po}");
+    assert!(po.starts_with("msgid \"\"\nmsgstr \"\"\n"), "{po}");
+    assert!(po.contains("\"Language: de\\n\""), "{po}");
+    assert!(
+        po.contains("msgctxt \"greeting\"\nmsgid \"Hello {name}\"\nmsgstr \"Hallo {name}\"\n"),
+        "{po}"
+    );
+    assert!(
+        po.contains("#. forms: one, other\nmsgctxt \"in a folder\"\nmsgid \"{n} files\"\nmsgid_plural \"{n} files\"\nmsgstr[0] \"Eine Datei\"\nmsgstr[1] \"{n} Dateien\"\n"),
+        "{po}"
+    );
+    assert!(po.contains("Quoted \\\"text\\\" \\\\{x\\\\}"), "{po}");
+
+    std::fs::write(folder.join("de.po"), &po).unwrap();
+    let (_, code, text) = drip(
+        "texts-po-round",
+        &[],
+        &["texts", "app.drip", "--import", "de.po"],
+    );
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("0 updated, 0 added"), "{text}");
+    assert_eq!(
+        std::fs::read_to_string(folder.join("texts/de.txt")).unwrap(),
+        GERMAN_TEXTS
+    );
+
+    let changed = po
+        .replace(
+            "msgstr[0] \"Eine Datei\"",
+            "msgstr[0] \"Eine einzige Datei\"",
+        )
+        .replace(
+            "\"Language: de\\n\"",
+            "\"Language: de\\n\"\n\"X-Generator: test\\n\"",
+        );
+    std::fs::write(folder.join("de.po"), changed).unwrap();
+    let (_, code, text) = drip(
+        "texts-po-round",
+        &[],
+        &["texts", "app.drip", "--import", "de.po"],
+    );
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("1 updated, 0 added"), "{text}");
+    assert_eq!(
+        std::fs::read_to_string(folder.join("texts/de.txt")).unwrap(),
+        GERMAN_TEXTS.replace("one = Eine Datei\r\n", "one = Eine einzige Datei\r\n")
+    );
+}
+
+#[test]
+fn texts_import_refuses_malformed_and_mismatched_files() {
+    let files = [("app.drip", TRANSLATED), ("texts/de.txt", GERMAN_TEXTS)];
+    let (folder, code, json) = drip(
+        "texts-bad-import",
+        &files,
+        &["texts", "app.drip", "--export", "json"],
+    );
+    assert_eq!(code, 0, "{json}");
+    for (name, content, says) in [
+        ("bad.json", "{ \"Hello {name}\": }", "has to be a text"),
+        ("bad2.json", "{\"Hello\": 3}", "has to be a text"),
+        ("bad.po", "msgid \"Hello\"\n", "no `msgstr`"),
+        (
+            "bad2.po",
+            "msgid \"Hello\"\nmsgstr \"Hallo\\q\"\n",
+            "isn't an escape",
+        ),
+        (
+            "other.po",
+            "msgid \"\"\nmsgstr \"\"\n\"Language: fr\\n\"\n\nmsgid \"Hello\"\nmsgstr \"Bonjour\"\n",
+            "It is for `fr`",
+        ),
+        (
+            "noform.json",
+            "{\"{n} files\\nabout in a folder\": {\"few\": \"x\"}}",
+            "has no form `few`",
+        ),
+    ] {
+        std::fs::write(folder.join(name), content).unwrap();
+        let (_, failed, text) = drip(
+            "texts-bad-import",
+            &[],
+            &["texts", "app.drip", "de", "--import", name],
+        );
+        assert_eq!(failed, 1, "{name}: {text}");
+        assert!(text.contains(says), "{name}: {text}");
+        assert_eq!(
+            std::fs::read_to_string(folder.join("texts/de.txt")).unwrap(),
+            GERMAN_TEXTS,
+            "{name}"
+        );
+    }
+    // The language can come from the name of the file too.
+    let (_, failed, text) = drip(
+        "texts-bad-import",
+        &[],
+        &["texts", "app.drip", "--import", "missing.po"],
+    );
+    assert_eq!(failed, 1, "{text}");
+    assert!(text.contains("No such file"), "{text}");
+    let (_, failed, text) = drip(
+        "texts-bad-import",
+        &[],
+        &["texts", "app.drip", "--export", "yaml"],
+    );
+    assert_eq!(failed, 1, "{text}");
+    assert!(text.contains("There is no format `yaml`"), "{text}");
+}
+
 const LOGINS: &str = r#"type Login { key id: text, name: text, code: private text }
 
 state logins = [

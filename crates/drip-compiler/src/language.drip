@@ -1019,6 +1019,46 @@ pub fn show(self: date, style: DateStyle = .Short) -> text {
   if style == .Weekday { return phone_table[37 + (days + 3) % 7] }
   return patterned(phone_table[if style == .Long { 9 } else { 8 }], days, 0)
 }
+/// A range of days in the user's language: `24 Dec 2026`, `24–27 Dec 2026`, `24 Dec – 3 Jan 2026` or `24 Dec 2026 – 3 Jan 2027`.
+/// The order of the day, the month and the year comes from the phone's table, as in `show`.
+pub fn show_to(self: date, end: date, style: DateStyle = .Short) -> text {
+  if raw(self) == raw(end) { return self.show(style) }
+  if style == .Weekday { return "{self.show(style)} – {end.show(style)}" }
+  let tokens = date_tokens(phone_table[if style == .Long { 9 } else { 8 }])
+  let from = parts_of(raw(self))
+  let to = parts_of(raw(end))
+  let same_year = from.year == to.year
+  if same_year && from.month == to.month {
+    let day_at = date_field_at(tokens, "d") else { return "{self.show(style)} – {end.show(style)}" }
+    var out = ""
+    for token, i in tokens {
+      if i == day_at {
+        let first = date_token_text(token, raw(self), 0)
+        let last = date_token_text(token, raw(end), 0)
+        out = "{out}{first}–{last}"
+      } else {
+        out = "{out}{date_token_text(token, raw(self), 0)}"
+      }
+    }
+    return out
+  }
+  let first = date_with_tokens(tokens, raw(self))
+  let last = date_with_tokens(tokens, raw(end))
+  if !same_year { return "{first} – {last}" }
+  // Same year, another month. The year is written once, where the pattern puts it.
+  if let year_at = date_field_at(tokens, "y") {
+    if year_at == tokens.len - 1 {
+      let short = date_without_trailing(tokens, year_at, raw(self))
+      return "{short} – {last}"
+    }
+    if date_before_all_literal(tokens, year_at) {
+      let rest = date_after_skip(tokens, year_at)
+      let short = date_with_tokens(rest, raw(end))
+      return "{first} – {short}"
+    }
+  }
+  return "{first} – {last}"
+}
 /// The time of the day as the phone is set to, such as `18:45` or `6:45 pm`.
 pub fn show(self: time, in: Zone = clock_zone()) -> text { }
 
@@ -1200,56 +1240,108 @@ fn number_at(signs: [int], at: int, count: int) -> int {
   }
   return all
 }
+type DateToken { field: text, count: int, text: text }
 // A pattern of Unicode, where letters stand for the parts of a date or a time and all else for itself. Words are between `'`.
-fn patterned(pattern: text, days: int, minutes: int) -> text {
-  let of = parts_of(days)
-  let month = of.month - 1
-  let hour = div(minutes, 60)
+fn date_tokens(pattern: text) -> [DateToken] {
   let parts = pattern.split("")
-  var out: [text] = []
+  var out: [DateToken] = []
   var quoted = false
   var at = 0
   while at < parts.len {
     let part = parts[at]
-    var count = 1
     if part == "'" {
       if parts.get(at + 1) == "'" {
-        out.push(part)
-        count = 2
+        out.push(DateToken { field: "", count: 1, text: "'" })
+        at += 2
       } else {
         quoted = !quoted
+        at += 1
       }
-    } else if quoted {
-      out.push(part)
+      continue
+    }
+    if quoted {
+      out.push(DateToken { field: "", count: 1, text: part })
+      at += 1
+      continue
+    }
+    var count = 1
+    while parts.get(at + count) == part { count += 1 }
+    if place_in("yuMLdEchHKmabB", part) >= 0 {
+      out.push(DateToken { field: part, count, text: "" })
     } else {
-      while parts.get(at + count) == part { count += 1 }
-      let short = count == 1
-      let number: (int) -> text = n => in_digits(if short { "{n}" } else { "{n}".pad(2, "0") })
-      if part == "y" || part == "u" {
-        out.push(in_digits(if count == 2 { "{of.year % 100}".pad(2, "0") } else { "{of.year}" }))
-      } else if part == "M" || part == "L" {
-        out.push(if count < 3 { number(month + 1) } else { phone_table[month + if count == 3 { 13 } else { 25 }] })
-      } else if part == "d" {
-        out.push(number(of.day))
-      } else if part == "E" || part == "c" {
-        out.push(phone_table[37 + (days + 3) % 7])
-      } else if part == "H" {
-        out.push(number(hour))
-      } else if part == "h" {
-        out.push(number((hour + 11) % 12 + 1))
-      } else if part == "K" {
-        out.push(number(hour % 12))
-      } else if part == "m" {
-        out.push(number(minutes % 60))
-      } else if part == "a" || part == "b" || part == "B" {
-        out.push(phone_table[if hour < 12 { 10 } else { 11 }])
-      } else {
-        for _ in 0..count { out.push(part) }
-      }
+      out.push(DateToken { field: "", count, text: part.repeat(count) })
     }
     at += count
   }
+  return out
+}
+fn date_token_text(token: DateToken, days: int, minutes: int) -> text {
+  if token.field == "" { return token.text }
+  let of = parts_of(days)
+  let month = of.month - 1
+  let hour = div(minutes, 60)
+  let short = token.count == 1
+  let number: (int) -> text = n => in_digits(if short { "{n}" } else { "{n}".pad(2, "0") })
+  let field = token.field
+  let count = token.count
+  if field == "y" || field == "u" {
+    return in_digits(if count == 2 { "{of.year % 100}".pad(2, "0") } else { "{of.year}" })
+  }
+  if field == "M" || field == "L" {
+    return if count < 3 { number(month + 1) } else { phone_table[month + if count == 3 { 13 } else { 25 }] }
+  }
+  if field == "d" { return number(of.day) }
+  if field == "E" || field == "c" { return phone_table[37 + (days + 3) % 7] }
+  if field == "H" { return number(hour) }
+  if field == "h" { return number((hour + 11) % 12 + 1) }
+  if field == "K" { return number(hour % 12) }
+  if field == "m" { return number(minutes % 60) }
+  if field == "a" || field == "b" || field == "B" { return phone_table[if hour < 12 { 10 } else { 11 }] }
+  return token.text
+}
+fn patterned(pattern: text, days: int, minutes: int) -> text {
+  var out: [text] = []
+  for token in date_tokens(pattern) { out.push(date_token_text(token, days, minutes)) }
   return out.join("")
+}
+fn date_field_is(field: text, name: text) -> bool {
+  if field == name { return true }
+  if name == "y" { return field == "u" }
+  if name == "M" { return field == "L" }
+  return false
+}
+fn date_field_at(tokens: [DateToken], name: text) -> int? {
+  for token, i in tokens {
+    if date_field_is(token.field, name) { return i }
+  }
+  return nil
+}
+fn date_with_tokens(tokens: [DateToken], days: int) -> text {
+  var out = ""
+  for token in tokens { out = "{out}{date_token_text(token, days, 0)}" }
+  return out
+}
+// The tokens before the year, without the separators just before it.
+fn date_without_trailing(tokens: [DateToken], year_at: int, days: int) -> text {
+  var end = year_at
+  while end > 0 && tokens[end - 1].field == "" { end -= 1 }
+  var out = ""
+  for i in 0..end { out = "{out}{date_token_text(tokens[i], days, 0)}" }
+  return out
+}
+fn date_before_all_literal(tokens: [DateToken], year_at: int) -> bool {
+  for i in 0..year_at {
+    if tokens[i].field != "" { return false }
+  }
+  return true
+}
+// The tokens after the year, without the separators just after it.
+fn date_after_skip(tokens: [DateToken], year_at: int) -> [DateToken] {
+  var start = year_at + 1
+  while start < tokens.len && tokens[start].field == "" { start += 1 }
+  var out: [DateToken] = []
+  for i in start..tokens.len { out.push(tokens[i]) }
+  return out
 }
 
 // Which form of a text goes with a number, by the rules of Unicode (CLDR) for whole numbers that aren't negative. `texts.rs` says which language

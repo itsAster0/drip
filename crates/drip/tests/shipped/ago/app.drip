@@ -1,0 +1,33 @@
+// Relative times in an app, for tests of `plugins/ago.drip`.
+
+use ago
+
+state now: time? = nil
+
+screen Home() {
+  if let now = now {
+    text(ago.ago(now - 5m, now))
+    text(ago.ago(now + 2h, now))
+    text(ago.ago(now - 3d, now))
+  }
+  button("Now") {
+    let at = "2026-01-01T12:00:00Z".time() else err { return }
+    now = at
+  }
+}
+
+fn main() { open(Home()) }
+
+test "relative times follow the number of the unit" {
+  let now = "2026-01-01T12:00:00Z".time() else fail
+  check(ago.ago(now - 1m, now) == "1 minute ago")
+  check(ago.ago(now - 5m, now) == "5 minutes ago")
+}
+
+test "the screen shows past and future" {
+  open(Home())
+  press("Now")
+  check(shows("5 minutes ago"))
+  check(shows("in 2 hours"))
+  check(shows("3 days ago"))
+}

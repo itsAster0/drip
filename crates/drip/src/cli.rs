@@ -160,15 +160,23 @@ pub enum Command {
         function: Option<String>,
     },
 
-    /// Adds what isn't translated yet to the files in `texts`
+    /// Adds missing texts, or exports and imports translator files
     #[command(after_help = "Examples:
   drip texts main.drip
-  drip texts main.drip hi      begins the file for Hindi")]
+  drip texts main.drip hi      begins the file for Hindi
+  drip texts main.drip hi --export po > hi.po
+  drip texts main.drip --import hi.po")]
     Texts {
         #[command(flatten)]
         app: App,
         /// Languages to begin, such as `hi`
         languages: Vec<String>,
+        /// Writes the texts of one language as `json` or `po`
+        #[arg(long, value_name = "format", conflicts_with = "import")]
+        export: Option<String>,
+        /// Reads translations back from a `json` or `po` file
+        #[arg(long, value_name = "file", value_hint = ValueHint::FilePath, conflicts_with = "export")]
+        import: Option<String>,
     },
 
     /// Runs the tests of files or folders

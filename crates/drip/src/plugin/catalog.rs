@@ -21,6 +21,13 @@ struct Spec {
 
 const SPECS: &[Spec] = &[
     Spec {
+        name: "ago",
+        about: "Relative time in words, such as 5 minutes ago",
+        deps: &[],
+        extras: &[],
+        notes: &[],
+    },
+    Spec {
         name: "apps",
         about: "Open a browser, mail draft, dialer or map",
         deps: &["os"],

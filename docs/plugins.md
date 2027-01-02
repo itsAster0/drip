@@ -6,6 +6,7 @@ Drip comes with a set of plugins for common needs (web requests, JSON, tables, b
 
 | Plugin | Does |
 |---|---|
+| `ago` | Relative time in words, such as 5 minutes ago |
 | `apps` | Open a browser, mail draft, dialer or map |
 | `audio` | One player for longer sound that goes on when the app is left |
 | `background` | Scheduled and timed jobs that run while the app is closed |
