@@ -796,7 +796,7 @@ val osTests: List<Pair<String, World.() -> Unit>> = listOf(
         val settings = call(wv, "android.webkit.WebView.getSettings()")
         var attached: WebView? = null
         try {
-            attached = main {
+            val mounted = main {
                 (room.work(makeWv) as WebView).also { view ->
                     view.webViewClient = object : android.webkit.WebViewClient() {
                         override fun onReceivedError(
@@ -810,6 +810,7 @@ val osTests: List<Pair<String, World.() -> Unit>> = listOf(
                     (activity.window.decorView as ViewGroup).addView(view, ViewGroup.LayoutParams(10, 10))
                 }
             }
+            attached = mounted
             // Helper to read back the allowlist from Chromium WebView's boundary interface.
             fun currentAllowList(): Set<String>? = main {
                 runCatching {
@@ -822,7 +823,7 @@ val osTests: List<Pair<String, World.() -> Unit>> = listOf(
                     val factory = loader.loadClass("org.chromium.support_lib_glue.SupportLibReflectionUtil")
                         .getDeclaredMethod("createWebViewProviderFactory").invoke(null)
                     val converter = ask(factory, "WebViewProviderFactory", "getWebkitToCompatConverter")
-                    val more = ask(converter, "WebkitToCompatConverter", "convertSettings", attached!!.settings)
+                    val more = ask(converter, "WebkitToCompatConverter", "convertSettings", mounted.settings)
                     @Suppress("UNCHECKED_CAST")
                     (ask(more, "WebSettings", "getRequestedWithHeaderOriginAllowList") as? Set<String>)
                 }.getOrNull()
@@ -860,7 +861,7 @@ val osTests: List<Pair<String, World.() -> Unit>> = listOf(
             same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
         } finally {
             serving.set(false)
-            runCatching { server.close() }
+            runCatching { server.close() }.let {}
             thread.interrupt()
             main {
                 attached?.let { (it.parent as? ViewGroup)?.removeView(it) }
