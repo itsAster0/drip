@@ -196,7 +196,7 @@ The app in [samples/phone](../samples/phone/main.drip) has plugins that use noth
 |---|---|
 | [http_android](../plugins/http_android) | Slow work, cancelling, which failure is which, a [connection](#connections), and three effects done by one plugin. It only follows a server to itself, because the engine has checked no other address. [Cookies](#cookies) are the script's |
 | [html](../plugins/html.drip) | Needs no native code: a reader for web pages in Drip, so it changes over the air |
-| [share](../plugins/share.drip) | A default answer written in Drip over the bridge [`os`](os.md), with `.Screen` for the open activity |
+| [clipboard](../plugins/clipboard.drip) | A default answer written in Drip over the bridge [`os`](os.md), with `.Screen` for the open activity |
 
 The four of [phone.md](phone.md) are larger ones: `background_android` has a service, a receiver and words, `notices_android` sends an event to an app that is closed and is all in Drip, over [`os`](os.md), and `links_android` has an activity.
 
@@ -340,6 +340,7 @@ Android starts a service or a receiver by its name in the manifest, also when th
 - `drip release` stops when the finished manifest lacks something of a plugin that the app uses, and names it.
 - It counts as native code, so a change of it needs the store.
 - A plugin that does its work in Drip can have one too, as `network` does for its permission.
+- **A part that stands only when the app sets a setting** is `native/AndroidManifest.<setting>.xml`. It is merged only when that text setting isn't empty (or a bool is true, or a number isn't zero). `${setting}` and `${<other setting>}` are XML-escaped values, and lines between `<!-- each: <setting> -->` and `<!-- end -->` repeat once for each comma-separated value, with `${item}` for each. `share_android` puts its `Receive` activity in the manifest only when the app sets `settings share { types: ".." }`.
 - **R8 has to keep these classes by their names.** `aapt2 link --proguard` writes the rules, and Gradle does that without being asked.
   What Drip itself needs is in [android/keep.pro](../android/keep.pro): what Rust calls, and the fragment for `call.launch`, which Android restores by
   its name after an update. Give R8 that file too. The `android/build` of an app from `drip new` does all of this, and `android/keep.pro` in the app is for its own rules.

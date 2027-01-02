@@ -1224,6 +1224,21 @@ impl<'a> Scripts<'a> {
             }
             self.brought.extend(part.permissions);
         }
+        for (at, part) in native::conditional_manifests(self.typed, native).map_err(one)? {
+            let permissions = part.permissions.iter().filter(|it| !manifest.has(it));
+            let parts = part.parts.difference(&manifest.parts);
+            let mut missing: Vec<String> = permissions.chain(parts).cloned().collect();
+            if !missing.is_empty() && !manifest.app.is_empty() {
+                missing.sort();
+                return Err(one(format!(
+                    "The plugin `{name}` needs what is in {}, and AndroidManifest.xml has no {}\n  \
+                     Fix: let the build of the app merge the `AndroidManifest.xml` that `drip native` writes",
+                    at.display(),
+                    missing.join(", ")
+                )));
+            }
+            self.brought.extend(part.permissions);
+        }
         let mut all = format!("oldest {oldest:?}\n");
         for file in native::files_in(native).map_err(one)? {
             let name = file

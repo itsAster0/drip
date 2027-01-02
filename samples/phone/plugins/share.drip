@@ -1,49 +1,57 @@
-// Gives a text to another app that the user picks.
-use os
-needs Os("android.app.Activity")
-needs Os("android.content.Intent")
+// Gives a text or a file to another app that the user picks, and takes what another app shares. `share_android` builds the chooser,
+// the provider and the activity that receives.
 
 pub settings {
   /// The longest text. Android itself can't take more than about a million bytes from one app to another.
   most: int = 100000 from 1 to 400000
+  /// The largest file that is shared, in bytes.
+  bytes: size = 20 MB from 1 KB to 512 MB
+  /// Free disk space to leave in the cache.
+  reserve: size = 2 MB from 0 KB to 512 MB
+  /// Space for received files, oldest removed first.
+  cache: size = 200 MB from 4 KB to 2048 MB
+  /// Types this app takes from Android's Share menu, comma separated, such as "text/plain, image/*". Empty takes none.
+  types: text = "" from 0 to 4000
+}
+
+/// A file that another app shared with this app. Same shape as `pick.Chosen`, and a private copy in the app's cache until the cache makes room for newer files.
+pub type ReceivedFile {
+  name: text
+  mime: text
+  size: int
+  image: private Image
+}
+
+/// What another app shared with this app. A link is `text`; a broken or too large file leaves `problem`.
+pub type Received {
+  text: text = ""
+  files: [ReceivedFile] = []
+  problem: Error? = nil
 }
 
 pub effect Share {
   /// Waits until the list of apps is there. Nobody hears what the user does with it.
   /// `title` stands above the list where Android shows one.
   send(words: text, title: text = "", most: int = settings.most) -> nil!
+  /// Shares `words` as a file called `name` of MIME `type`, such as `"text/plain"`, up to `most` bytes. It is kept in the cache
+  /// until the next share or for a day, and other apps get a read-only `content://` address for this one file.
+  send_file(name: text, type: text, words: text, title: text = "", most: int = settings.bytes) -> nil!
+  /// Shares a file that a plugin made, such as a `private Image`, up to `most` bytes. `name` is only for showing and never
+  /// reaches a file name.
+  send_image(
+    name: text,
+    type: text,
+    image: private Image,
+    title: text = "",
+    most: int = settings.bytes
+  ) -> nil!
+  /// Somebody shared something with this app. The app may be closed; it opens and hears it once. Only the types in `settings.types`
+  /// come; with none, no activity stands in the manifest and nothing comes.
+  on received: Received
 }
 
-fn too_long(words: text, most: int) -> bool {
-  if words.len > most { return true }
-  if words.len * 2 <= most { return false }
-  var units = words.len
-  for code in words.codes() {
-    if code >= 65536 { units += 1 }
-  }
-  return units > most
-}
-
-answer Share {
-  send(words: text, title: text, most: int) -> nil! {
-    if too_long(words, most) { fail("This is too long to share") }
-    let send = os.call(
-      os.call(
-        os.make("android.content.Intent.new(java.lang.String)", [.Words("android.intent.action.SEND")]),
-        "android.content.Intent.setType(java.lang.String)",
-        [.Words("text/plain")]
-      ),
-      "android.content.Intent.putExtra(java.lang.String,java.lang.String)",
-      [.Words("android.intent.extra.TEXT"), .Words(words)]
-    )
-    let chooser = os.make(
-      "android.content.Intent.createChooser(android.content.Intent,java.lang.CharSequence)",
-      [send, if title == "" { .Nothing } else { .Words(title) }]
-    )
-    Os.run([os.call(
-      .Screen,
-      "android.app.Activity.startActivity(android.content.Intent)",
-      [chooser]
-    )]) else fail
-  }
+test answer Share {
+  send(words: text, title: text, most: int) -> nil! { }
+  send_file(name: text, type: text, words: text, title: text, most: int) -> nil! { }
+  send_image(name: text, type: text, image: private Image, title: text, most: int) -> nil! { }
 }

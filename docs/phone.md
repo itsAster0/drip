@@ -19,6 +19,7 @@ Jobs at a moment, notifications, links to a place in the app and files chosen or
 | [`clipboard`](#clipboard) | Works |
 | [`apps`](#other-apps) | Works |
 | [`pick`](#choosing-files) | Works |
+| [`share`](#sharing) | Works |
 | [`network` and `battery`](#network-and-battery) | Works |
 | [`camera`](camera.md) | Works |
 | [`sounds` and `audio`](sound.md) | Work |
@@ -84,12 +85,41 @@ or `battery.becomes(battery.Charge { percent: 10, charging: false, saving: true 
 `Apps.browser` takes an HTTPS address. `Apps.mail` writes a draft for one address, `Apps.dial` shows a number and `Apps.map` searches for a place.
 Android 8–16 leave sending and calling to the user. No call permission is needed. Even with package visibility limits from Android 11,
 Drip can ask directly without listing apps. If none can help, the call fails with “No app on this phone can do that”.
-Use `Share.send` for a choice of apps to receive text and `links` for links into your own app.
+Use `Share.send` for a choice of apps to receive text, `Share.send_file` for a text written as a file (such as a `Replay` record), `Share.send_image` for a file that a plugin made, and `links` for links into your own app. A shared file is copied into the cache folder of `share`, up to 20 MB by default (`share.bytes`), with a random name; another app gets a read-only `content://` address for that one file, granted to the chosen app only. Old files leave when a new one is shared or after a day, and an address still works after Android restarts the app while another app reads it. The name and type are only what another app shows.
 Texts passed to `Apps.browser`, `Apps.mail` and `Apps.map` allow up to 16,000 UTF-16 units by default (`apps.most`), and `Share.send` allows 100,000 (`share.most`). Both also take `most:` on a single call, or a block in `app.drip`:
 
 ```
 settings apps { most: 32000 }
+settings share { bytes: 50 MB }
 ```
+
+## Sharing
+
+`Share.send("Hello")` gives text to another app, and `Share.send_file("report.txt", "text/plain", words)` shares a text as a file, such as a `Replay` record of up to 20 MB by default (`share.bytes`). `Share.send_image(name, type, file)` shares a file that a plugin made. Each waits until the list of apps is there, and `title` stands above it. A shared file is copied into the cache of `share` with a random name; another app gets a read-only `content://` address for that one file, with a read permission for the chosen app only. The name and type are only for showing, never a file name. Old files go when a new one is shared and after a day. An address still works after Android restarts the app while another app reads it.
+
+To receive from Android's Share menu, set the types that the app takes in `app.drip`:
+
+```
+use share
+settings share { types: "text/plain, image/*, application/pdf"  bytes: 20 MB }
+
+on Share.received { it =>
+  text(it.text)                                      // a shared link is text
+  for file in it.files {
+    image(file.image, about: file.name)              // same shape as pick.Chosen
+  }
+  if let problem = it.problem { text(problem.message) }
+}
+```
+
+- Only then does `plugin.share_android.Receive` stand in the manifest, with those types. Without `types`, none does.
+- `Share.received` comes once, also when the app was closed, and not again when the phone turns. An app that receives needs an `Application` with `Home` ([native.md](native.md#a-plugin-that-wakes-the-app)).
+- `it.text` is the shared text or link; `it.files` has the files, each with `name`, `mime`, `size` and a `private Image`, like `pick.Chosen`, so pictures and uploads take it. The internal name is random; the outside name is only for showing.
+- Each file is copied into the app's folder away from the screen's thread, up to `share.bytes` in all for one share. On Android 10 and later, a download in the phone's Downloads is copied through a read-only stream.
+- Each received file is a private copy in the app's cache, like a picked photo. The first receive in a new process clears earlier received files, including a half copy left by a crash. This run keeps received files up to 200 MB by default (`share.cache`, leaving 2 MB free via `share.reserve`), dropping the oldest first. Android can reclaim the cache sooner, so don't save the address. A script keeps one by uploading it or showing it before the app ends; it isn't for a `saved`.
+- A share has at most 100 files; more is a plain error before anything is copied.
+- Everything comes from a stranger: a `file://` address, an address with a user in front (`@`), an address of a provider of this app under any authority, a type not in `settings.share.types`, a stream that breaks off, one that is too large or one that never ends gives `it.problem` (such as `.TimedOut` or `.Failed("This file is too large to share")`), and the script hears it. Partial files are removed.
+- In a test, `happen(Share.received, share.Received { text: "hi" })` pretends a share came; `share.ReceivedFile { name, mime, size, image }` is one file.
 
 ## Clipboard
 

@@ -76,7 +76,7 @@ const AROUND: &str = include_str!("documents.txt");
 const CLAIMS: &str = include_str!("claims.txt");
 
 /// Stand-ins for the plugins, and for files of the app. The ones in `plugins/` are the real ones.
-const OTHERS: [(&str, &str, bool); 27] = [
+const OTHERS: [(&str, &str, bool); 28] = [
     // The bridge that some of the others are written with.
     ("os", include_str!("../../../plugins/os/os.drip"), true),
     ("audio", include_str!("../../../plugins/audio.drip"), true),
@@ -103,6 +103,7 @@ const OTHERS: [(&str, &str, bool); 27] = [
     ),
     ("unlock", include_str!("../../../plugins/unlock.drip"), true),
     ("pick", include_str!("../../../plugins/pick.drip"), true),
+    ("share", include_str!("../../../plugins/share.drip"), true),
     ("lines", include_str!("../../../plugins/lines.drip"), true),
     (
         "sockets",

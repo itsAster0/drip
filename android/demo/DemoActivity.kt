@@ -58,6 +58,7 @@ class DemoActivity : Activity(), Phone {
     override fun onCreate(state: Bundle?) {
         requestWindowFeature(Window.FEATURE_NO_TITLE)
         super.onCreate(state)
+        opened = this
         // Some tests bring a renderer of their own, but later than an app does. Android 8 wants to know this before.
         @Suppress("DEPRECATION")
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
@@ -76,7 +77,7 @@ class DemoActivity : Activity(), Phone {
         intent.getStringExtra("channel")?.let { if (channel == null) channel = it }
         // One that is edited gets its app from the computer, and has no jobs.
         val edited = intent.hasExtra("edits")
-        val appName = intent.getStringExtra("app") ?: "demo"
+        val appName = intent.getStringExtra("app") ?: (application as? DemoApp)?.current() ?: "demo"
         (application as? DemoApp)?.opens(appName)
         val engine = old ?: when {
             edited -> Engine(this, Plugins(App(this)))
@@ -197,6 +198,10 @@ class DemoActivity : Activity(), Phone {
     }
 
     companion object {
+        /** The newest activity, for a test whose app was opened from outside, such as by a share. */
+        @Volatile
+        var opened: DemoActivity? = null
+
         private val engines = HashMap<String, AppEngine>()
 
         /** The engine of each app. Any other Android app has only one of these. */

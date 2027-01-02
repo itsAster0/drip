@@ -134,6 +134,16 @@ fn a_view_is_drawn_off_the_screen() {
 }
 
 #[test]
+fn sharing_sends_text_and_files() {
+    passes(
+        "sharing",
+        &["app.drip", "pictures/photo.png"],
+        &["share"],
+        3,
+    );
+}
+
+#[test]
 fn a_widget_shows_its_scenes() {
     passes("widgets", &["app.drip"], &["widgets"], 4);
 }

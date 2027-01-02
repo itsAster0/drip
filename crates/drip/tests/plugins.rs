@@ -28,7 +28,7 @@ fn the_app_and_its_plugins_pass_their_own_tests() {
     assert!(good(&["test", "once.drip"]).ends_with("3 tests: 3 passed\n"));
     assert_eq!(
         good(&["check", "main.drip"]),
-        "17 files checked, no mistakes\n"
+        "18 files checked, no mistakes\n"
     );
 }
 
@@ -50,6 +50,7 @@ fn every_effect_has_its_code_and_its_permission() {
         "links_android.LinksAnswer",
         "downloads_android.DownloadsAnswer",
         "downloads_android.FilesAnswer",
+        "share_android.ShareAnswer",
     ] {
         assert!(plugins.contains(class), "{plugins}");
     }
@@ -76,6 +77,7 @@ fn every_effect_has_its_code_and_its_permission() {
         "android.permission.WRITE_EXTERNAL_STORAGE",
         "plugin.downloads_android.LoadsService",
         "plugin.downloads_android.Shelf",
+        "plugin.share_android.SharedFiles",
     ] {
         let bare = out.join("bare.xml");
         fs::write(&bare, manifest.replace(line, "something.else")).unwrap();

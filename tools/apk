@@ -45,7 +45,7 @@ rm -rf out/apps out/modules out/native "out/$kind-assets" && mkdir -p out/apps/p
 cp android/demo/*.drip out/apps
 wanted=demo
 if [ "$kind" != release ]; then
-  wanted="demo cam picking ws_chat kit pages courses signin attendance keeps stays views holds rows native broken moves phone asks phrases days map jobs wakes tells places loads report works notes spoken/spoken numbers/numbers display_size/display_size counts_app slow week past flights scroll_to scroll_week screens charts drawing effects_demo capture_demo shaders shader_verify shader_fuzz listen sensors_app audio_app presses backs turns slips turning leans homes looks browse site awake small nets fills text_ui drags touches double_taps rest_parts pager_scroll cut_header slip_first carry_drop draw_strokes meetings sizes points"
+  wanted="demo cam picking ws_chat kit pages courses signin attendance keeps stays views holds rows native broken moves phone asks phrases days map jobs wakes tells places loads report works notes spoken/spoken numbers/numbers display_size/display_size counts_app slow week past flights scroll_to scroll_week screens charts drawing effects_demo capture_demo shaders shader_verify shader_fuzz listen sensors_app audio_app presses backs turns slips turning leans homes looks browse site awake small sharing/sharing nets fills text_ui drags touches double_taps rest_parts pager_scroll cut_header slip_first carry_drop draw_strokes meetings sizes points"
   given=crates/drip-compiler/tests/plugins
   cp docs/examples/*.drip $given/vtop.drip $given/vtop_pages.drip out/apps
   cp -r plugins/design.drip plugins/json.drip plugins/switches* plugins/table* plugins/counts* plugins/feel* plugins/sounds* plugins/audio* plugins/sensors* plugins/battery* plugins/network* plugins/clipboard* plugins/apps* plugins/pick* plugins/place* plugins/sockets* plugins/unlock* plugins/camera plugins/os plugins/web.drip plugins/webkit.drip $given/http.drip $given/captcha.drip android/demo/plugins/* out/apps/plugins
@@ -54,7 +54,7 @@ if [ "$kind" != release ]; then
   # Its own plugin for the web fetches its picture, and `stand_in` its page, as the other apps have it.
   cp samples/phone/main.drip out/apps/phone.drip
   cp samples/phone/notes.drip out/apps
-  cp -r plugins/html.drip plugins/pictures.drip plugins/share.drip plugins/lines.drip \
+  cp -r plugins/html.drip plugins/pictures.drip plugins/share.drip plugins/share_android plugins/lines.drip \
     plugins/background.drip plugins/background_android plugins/outbox.drip \
     plugins/notices.drip plugins/notices_android \
     plugins/widgets.drip plugins/widgets_android \
@@ -70,6 +70,9 @@ if [ "$kind" != release ]; then
   cp -r android/demo/display_size out/apps
   mkdir -p out/apps/display_size/plugins
   cp -r $given/http.drip $given/captcha.drip android/demo/plugins/stand_in out/apps/display_size/plugins
+  cp -r android/demo/sharing out/apps
+  mkdir -p out/apps/sharing/plugins
+  cp -r plugins/share.drip plugins/share_android out/apps/sharing/plugins
   cp -r crates/drip/tests/native/plugins/all.drip crates/drip/tests/native/plugins/all_kotlin out/apps/plugins
 fi
 cargo build --quiet -p drip
@@ -96,6 +99,7 @@ if [ "$kind" != release ]; then
   for plugin in out/apps/plugins/*; do echo "use $(basename "$plugin" .drip)"; done >> out/updates/app.drip
   # What its files need is on the list by itself. This is for what only a test or another app of the demo names.
   echo 'settings os { allow: "drip.demo.DemoApp, android.no, android.location.LocationListener, android.app, android.content.Intent, android.content.ComponentName, android.content.Context, android.R, android.os.BaseBundle, android.os.PersistableBundle" }' >> out/updates/app.drip
+  echo 'settings share { types: "text/plain, image/*, application/pdf"  bytes: 1 MB  cache: 8 KB  reserve: 0 KB }' >> out/updates/app.drip
   # Its widget has to be in the manifest.
   echo "use homes" >> out/updates/app.drip
   # And what it fills in needs a class in the APK.
@@ -107,6 +111,7 @@ if [ "$kind" != release ]; then
   # The server of the tests is on the phone itself, without https. And only this one has plugins that wake an app.
   manifest=out/AndroidManifest.xml
   sed -e '/<\/activity>/r android/demo/web.xml' -e 's/<application /<application android:usesCleartextTraffic="true" android:name=".DemoApp" /' \
+    -e 's#</application>#    <provider android:name="drip.demo.OwnFeed" android:authorities="own.feed.example" android:exported="true" />\n  </application>#' \
     -e 's/^\(.*permission\.\)CAMERA\(.*\)$/&\n\1ACTIVITY_RECOGNITION\2\n\1SCHEDULE_EXACT_ALARM\2\n\1POST_NOTIFICATIONS\2\n\1ACCESS_COARSE_LOCATION\2/' \
     -e 's/^\(.*permission\.\)INTERNET\(" \)\(.*\)$/&\n\1WRITE_EXTERNAL_STORAGE\2android:maxSdkVersion="28" \3/' android/demo/AndroidManifest.xml > $manifest
 fi
@@ -127,7 +132,7 @@ wait $library
 cat out/library.txt
 
 # The plugins that bring something into the manifest, and what: nothing of it may be in an app that doesn't use them. The APK of the tests uses all.
-brings="plugin.os.Rooms plugin.camera drip.camera.files plugin.sockets_android permission.USE_BIOMETRIC plugin.audio_android permission.FOREGROUND_SERVICE permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK permission.WAKE_LOCK plugin.sensors_android permission.ACTIVITY_RECOGNITION permission.ACCESS_NETWORK_STATE plugin.pick_android plugin.place_android permission.ACCESS_COARSE_LOCATION plugin.switches_android plugin.background_android permission.RECEIVE_BOOT_COMPLETED permission.SCHEDULE_EXACT_ALARM permission.POST_NOTIFICATIONS permission.POST_PROMOTED_NOTIFICATIONS plugin.widgets_android plugin.links_android plugin.downloads_android permission.RUN_USER_INITIATED_JOBS permission.WRITE_EXTERNAL_STORAGE plugin.counts_android"
+brings="plugin.os.Rooms plugin.camera drip.camera.files plugin.sockets_android permission.USE_BIOMETRIC plugin.audio_android permission.FOREGROUND_SERVICE permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK permission.WAKE_LOCK plugin.sensors_android permission.ACTIVITY_RECOGNITION permission.ACCESS_NETWORK_STATE plugin.pick_android plugin.place_android permission.ACCESS_COARSE_LOCATION plugin.switches_android plugin.background_android permission.RECEIVE_BOOT_COMPLETED permission.SCHEDULE_EXACT_ALARM permission.POST_NOTIFICATIONS permission.POST_PROMOTED_NOTIFICATIONS plugin.widgets_android plugin.links_android plugin.downloads_android permission.RUN_USER_INITIATED_JOBS permission.WRITE_EXTERNAL_STORAGE plugin.counts_android plugin.share_android"
 traces() { # apk: which of these are in it. The classes are looked up before R8 gives them other names
   { "$tools/aapt2" dump xmltree --file AndroidManifest.xml "out/$1.apk"; unzip -l out/demo.jar | tr / .; } > out/traces
   for name in $brings; do if grep -q "$name" out/traces; then echo "$name"; fi; done
@@ -275,6 +280,9 @@ else
   # The tests may use what is `internal` in the renderer.
   friends="-Xfriend-paths=out/demo.jar"
   compile test "$android/android.jar:out/demo.jar" $friends android/test/*.kt
+  rm -rf out/test-java && mkdir -p out/test-java
+  javac -source 8 -target 8 -Xlint:-options -cp "$android/android.jar" -d out/test-java android/test/Feed.java
+  jar uf out/test.jar -C out/test-java .
   "$tools/d8" --debug --min-api $min --lib "$android/android.jar" --classpath out/demo.jar --classpath "$stdlib" \
     --output out/test-dex out/test.jar
   # The demo after two edits, for a test that shows them. The name of a file is part of the names of its states.

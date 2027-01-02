@@ -1,0 +1,84 @@
+// Share text and files with other apps, and receive what they share, for tests of `plugins/share.drip`.
+
+use share
+
+state said = ""
+state problem = ""
+state got = ""
+
+on Share.received { it =>
+  var files: [text] = []
+  for file in it.files { files.push("{file.name} {file.mime} {file.size}") }
+  let why = if it.problem == nil { "ok" } else { "problem" }
+  got = "{it.text}|{files.join(", ")}|{why}"
+}
+
+screen Home() {
+  column {
+    text("said {said}")
+    text("problem {problem}")
+    text("got {got}")
+    if let picture = first_picture { image(picture, about: "Shared picture") }
+    button("Text") {
+      Share.send("Hello") else err { problem = err.message  return }
+      said = "text"
+    }
+    button("File") {
+      Share.send_file("report.txt", "text/plain", "drip replay 1\n5 start\n") else err {
+        problem = err.message  return
+      }
+      said = "file"
+    }
+    button("Image") {
+      Share.send_image("photo.png", "image/png", picture("photo.png")) else err {
+        problem = err.message  return
+      }
+      said = "image"
+    }
+  }
+}
+
+state first_picture: private Image? = nil
+
+on Share.received { it =>
+  if it.problem == nil && it.files.len > 0 { first_picture = it.files[0].image }
+}
+
+fn main() { open(Home()) }
+
+test "a text, a file and an image go to the phone" {
+  open(Home())
+  press("Text")
+  check(shows("said text"))
+  press("File")
+  check(shows("said file"))
+  press("Image")
+  check(shows("said image"))
+  check(shows("problem "))
+}
+
+test "a no from the phone shows its message" {
+  answer(Share.send_file, fail(.Denied))
+  open(Home())
+  press("File")
+  check(shows("problem It isn't allowed"))
+}
+
+test "a share from another app comes to the script, and a problem too" {
+  open(Home())
+  happen(
+    Share.received,
+    share.Received {
+      text: "https://in.example"
+      files: [share.ReceivedFile {
+        name: "notes.pdf",
+        mime: "application/pdf",
+        size: 3,
+        image: picture("photo.png")
+      }]
+    }
+  )
+  check(shows("got https://in.example|notes.pdf application/pdf 3|ok"))
+  happen(Share.received, share.Received { text: "late", problem: .Full })
+  check(shows("got late||problem"))
+}
