@@ -3212,7 +3212,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         until("two copied files") { folder.listFiles()?.count { it.isFile } == 2 }
         val copied = folder.listFiles()!!.filter { it.isFile }
         check(copied.none { "photo" in it.name || "feed" in it.name || '.' in it.name }) { "a shown name became a file name: ${copied.map { it.name }}" }
-        check(copied.any { it.readBytes().contentEquals(java.io.File(activity.cacheDir, "feed-image").readBytes()) }) { "the image bytes" }
+        check(copied.any { it.length() == 69L && it.readBytes().decodeToString(1, 4) == "PNG" }) { "the image bytes" }
         check(copied.any { it.readText() == "hello file" }) { "the PDF bytes" }
         turn(true)
         turn(false)

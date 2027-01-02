@@ -5,6 +5,9 @@ set -eu
 cd "$(dirname "$0")/.."
 adb="${ANDROID_HOME:-$HOME/android}/platform-tools/adb -s emulator-5554"
 tools/apk
+# The app begins anew. What another version of it planned would wake this one, and after two crashes in the background
+# Android runs no job of the app any more.
+$adb uninstall drip.demo > /dev/null 2>&1 || true
 for apk in demo test; do $adb install -r "out/$apk.apk" > /dev/null; done
 # As a phone does by itself after a while.
 $adb shell cmd package compile -m speed -f drip.demo > /dev/null
