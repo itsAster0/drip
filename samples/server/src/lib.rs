@@ -158,12 +158,8 @@ impl Setup {
             .try_fold(Builder::new(self.core.clone()), |builder, part| {
                 part(builder, self)
             })?;
-        let checks = std::mem::take(
-            &mut *self
-                .auth
-                .lock()
-                .unwrap_or_else(|error| error.into_inner()),
-        );
+        let checks =
+            std::mem::take(&mut *self.auth.lock().unwrap_or_else(|error| error.into_inner()));
         if checks.own.is_none() && checks.outside.is_none() {
             return Ok(builder);
         }

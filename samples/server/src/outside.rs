@@ -108,7 +108,9 @@ pub(crate) fn secret(home: &Path) -> Result<[u8; SECRET_BYTES], String> {
 pub(crate) fn command_secret(home: &Path) -> Result<(), String> {
     let key = secret(home)?;
     println!("{}", hex(&key));
-    eprintln!("This shows it each time. To make a new one, delete outside.key, start again, and put the new one into the backend");
+    eprintln!(
+        "This shows it each time. To make a new one, delete outside.key, start again, and put the new one into the backend"
+    );
     Ok(())
 }
 

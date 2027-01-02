@@ -63,13 +63,7 @@ fn event_json(event: &Event) -> BTreeMap<String, Json> {
     ])
 }
 
-fn send(
-    signer: &Signer,
-    address: &str,
-    event: &Event,
-    now: u64,
-    wait: u64,
-) -> Result<(), String> {
+fn send(signer: &Signer, address: &str, event: &Event, now: u64, wait: u64) -> Result<(), String> {
     let body = Json::Object(event_json(event))
         .encode()
         .ok_or_else(|| "the event is too large".to_string())?;
@@ -120,7 +114,9 @@ fn send_app(
 ) -> Result<(), Failed> {
     let path = position_path(address, app);
     // No file means the app came after the address was first seen: begin at its start.
-    let mut cursor = read_position(owner, &path).map_err(Failed::App)?.unwrap_or_default();
+    let mut cursor = read_position(owner, &path)
+        .map_err(Failed::App)?
+        .unwrap_or_default();
     loop {
         let page = caller
             .events(app, Some(&cursor), 1)

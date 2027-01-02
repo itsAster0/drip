@@ -1,7 +1,7 @@
 use super::*;
-use drip_engine::release::sha256;
 use crate::tests::{NOW, Temp, api, publish_air, publish_build, test_keys, test_owner};
 use crate::{Settings, Setup, logins, outside_logins, outside_looks, webhooks};
+use drip_engine::release::sha256;
 use drip_server_core::Delivery;
 use drip_server_core::{Core, Folder};
 use std::collections::{BTreeMap, BTreeSet};
@@ -861,7 +861,6 @@ fn outside_looks_wrong_answers_leave_the_core_rules_in_place() {
     running.stop();
 }
 
-
 #[test]
 fn webhooks_a_later_app_starts_at_its_first_event_also_after_a_restart() {
     let backend = Backend::new();
@@ -870,7 +869,11 @@ fn webhooks_a_later_app_starts_at_its_first_event_also_after_a_restart() {
         &format!("webhook {}\n", backend.at("/hook")),
     );
     let setup = world.setup();
-    let running = setup.build(&[&webhooks]).unwrap().start("127.0.0.1:0").unwrap();
+    let running = setup
+        .build(&[&webhooks])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
     std::thread::sleep(Duration::from_millis(250));
     assert!(backend.requests().is_empty());
     running.stop();
@@ -882,7 +885,11 @@ fn webhooks_a_later_app_starts_at_its_first_event_also_after_a_restart() {
         .seen;
     publish_build(&world.core, &world.keys, late, &world.key, seen);
     let setup = world.setup();
-    let running = setup.build(&[&webhooks]).unwrap().start("127.0.0.1:0").unwrap();
+    let running = setup
+        .build(&[&webhooks])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
     assert!(
         wait_for(5.0, || {
             backend
@@ -915,7 +922,11 @@ fn webhooks_a_broken_app_does_not_stop_another_app() {
         &format!("webhook {}\n", backend.at("/hook")),
     );
     let setup = world.setup();
-    let running = setup.build(&[&webhooks]).unwrap().start("127.0.0.1:0").unwrap();
+    let running = setup
+        .build(&[&webhooks])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
     std::thread::sleep(Duration::from_millis(250));
     let broken = "in.broken";
     test_owner(&world.core)
@@ -957,7 +968,11 @@ fn webhooks_sign_every_request_with_the_current_time() {
         Reply::ok()
     });
     let setup = world.setup();
-    let running = setup.build(&[&webhooks]).unwrap().start("127.0.0.1:0").unwrap();
+    let running = setup
+        .build(&[&webhooks])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
     std::thread::sleep(Duration::from_millis(250));
     world.publish(2);
     assert!(
@@ -995,7 +1010,11 @@ fn webhooks_accept_any_2xx_answer_without_reading_it() {
         &format!("webhook {}\n", backend.at("/hook")),
     );
     let setup = world.setup();
-    let running = setup.build(&[&webhooks]).unwrap().start("127.0.0.1:0").unwrap();
+    let running = setup
+        .build(&[&webhooks])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
     std::thread::sleep(Duration::from_millis(250));
     world.publish(2);
     assert!(
@@ -1015,7 +1034,11 @@ fn webhooks_keep_one_small_position_file_for_each_address_and_app() {
         &format!("webhook {}\n", backend.at("/hook")),
     );
     let setup = world.setup();
-    let running = setup.build(&[&webhooks]).unwrap().start("127.0.0.1:0").unwrap();
+    let running = setup
+        .build(&[&webhooks])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
     std::thread::sleep(Duration::from_millis(250));
     world.publish(2);
     world.publish(3);
@@ -1037,7 +1060,6 @@ fn webhooks_keep_one_small_position_file_for_each_address_and_app() {
     let text = std::fs::read_to_string(positions.join(APP)).unwrap();
     assert!(!text.is_empty() && text.len() < 300);
 }
-
 
 #[test]
 fn outside_logins_limit_hanging_questions_and_keep_own_login_working() {
@@ -1166,9 +1188,18 @@ fn outside_logins_accept_names_the_core_takes() {
         };
         let map = BTreeMap::from([
             ("name".to_string(), Json::Text(name)),
-            ("apps".to_string(), Json::Array(vec![Json::Text("in.example".into())])),
-            ("channels".to_string(), Json::Array(vec![Json::Text("*".into())])),
-            ("may".to_string(), Json::Array(vec![Json::Text("state".into())])),
+            (
+                "apps".to_string(),
+                Json::Array(vec![Json::Text("in.example".into())]),
+            ),
+            (
+                "channels".to_string(),
+                Json::Array(vec![Json::Text("*".into())]),
+            ),
+            (
+                "may".to_string(),
+                Json::Array(vec![Json::Text("state".into())]),
+            ),
         ]);
         Reply::body(&Json::Object(map).encode().unwrap())
     });

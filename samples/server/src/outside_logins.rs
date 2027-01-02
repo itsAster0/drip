@@ -7,9 +7,9 @@ use drip_engine::release::is_channel;
 use drip_engine::release::sha256;
 use drip_server_core::{Actor, Builder, Json, is_app};
 
+use crate::Setup;
 use crate::logins::action_from_word;
 use crate::outside::{self, Signer};
-use crate::Setup;
 
 /// How long one answer, including nobody, is kept for a token hash.
 const KEEP: u64 = 30;
@@ -33,12 +33,10 @@ impl Gate {
             if used >= TOGETHER {
                 return None;
             }
-            match self.0.compare_exchange_weak(
-                used,
-                used + 1,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            ) {
+            match self
+                .0
+                .compare_exchange_weak(used, used + 1, Ordering::AcqRel, Ordering::Acquire)
+            {
                 Ok(_) => return Some(Inside(self)),
                 Err(now) => used = now,
             }
@@ -48,7 +46,7 @@ impl Gate {
 
 impl Drop for Inside<'_> {
     fn drop(&mut self) {
-        self.0 .0.fetch_sub(1, Ordering::Release);
+        self.0.0.fetch_sub(1, Ordering::Release);
     }
 }
 
@@ -132,19 +130,15 @@ fn actor_from(map: &BTreeMap<String, Json>) -> Option<Actor> {
     })
 }
 
-fn ask(
-    signer: &Signer,
-    address: &str,
-    token: &str,
-    now: u64,
-) -> Result<Option<Actor>, String> {
+fn ask(signer: &Signer, address: &str, token: &str, now: u64) -> Result<Option<Actor>, String> {
     let body = BTreeMap::from([("token".to_string(), Json::Text(token.to_string()))]);
     let body = outside::json(body)?;
     let (status, answer) = signer.post_for(address, &body, now, 1.6)?;
     if !(200..300).contains(&status) {
         return Err(format!("the address answered {status}"));
     }
-    let Json::Object(map) = Json::read(&answer).ok_or_else(|| "the answer isn't right".to_string())?
+    let Json::Object(map) =
+        Json::read(&answer).ok_or_else(|| "the answer isn't right".to_string())?
     else {
         return Err("the answer isn't right".into());
     };

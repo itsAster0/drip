@@ -306,7 +306,10 @@ fn pages_resume_between_effects_without_repeating_old_changes() {
     let all = context.events(APP, Some(&first.next), 256).unwrap();
     let start = context.events(APP, Some(""), 256).unwrap();
     assert!(start.items.len() > all.items.len());
-    assert_eq!(&start.items[start.items.len() - all.items.len()..], &all.items[..]);
+    assert_eq!(
+        &start.items[start.items.len() - all.items.len()..],
+        &all.items[..]
+    );
     assert_eq!(
         all.items.iter().map(|it| it.kind).collect::<Vec<_>>(),
         [
