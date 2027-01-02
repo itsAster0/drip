@@ -33,7 +33,7 @@ Everything that isn't built yet lives in one list here, in the order we'd take i
 - [ ] `Binding<T>` and `bind:` shorthand (`input(bind: name)`, `toggle(bind: ..)`)
 - [ ] `bytes` type (immutable byte buffer, plus zero-copy worker transfer once built) ([notes](#bytes))
 - [ ] Named `place` storage buckets with own folders/caps (`Saved.size`/`Saved.clear`) and plugin `Store`s ([design](#named-places-and-custom-stores))
-- [ ] In-place list and map mutation in state/records, with Lean proof in `Share.lean` ([design](#changing-a-list-in-place))
+- [x] In-place list and map mutation in state/records, with Lean proof in `Share.lean` ([design](#changing-a-list-in-place))
 - [ ] Sources and scopes: passing/storing `Source<T>` as a value, sources inside views, and two scopes of the same kind open at once (`many scope`) *(catch-all `answer(source, ..)`, closed-scope `keep for`, outer `on x.changed`, and priority fetching are built)*
 - [x] Warning when a kept function created in a view is stored in file `state` and outlives its view (`W12`)
 - [ ] UI and rendering: renderer-driven plugin tracks (`pub track roll`), multi-window and foldable fold rect, `hovered` and keyboard shortcuts, native view scroll/clip rules, and remaining non-shader kernels *(PDF view/image export in `plugins/pdf.drip` and optional `bars: bool` scroll bars on `scroll`/`list` are built)*
