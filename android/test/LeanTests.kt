@@ -12,7 +12,7 @@ private fun World.box(text: String): BoxPart {
     return step
 }
 
-private fun World.sends(event: String, value: Double) = (activity as DemoActivity).engine.happened("sensors.Sensors.$event", listOf(value))
+private fun World.sends(event: String, value: Double) = activity.engine.happened("sensors.Sensors.$event", listOf(value))
 
 private infix fun Float.about(other: Float) = abs(this - other) < 0.6f
 

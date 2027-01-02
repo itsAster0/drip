@@ -6,7 +6,7 @@ import drip.renderer.ScrollPart
 
 private fun World.boxWith(label: String): BoxPart = main {
     renderer.view.parts().filterIsInstance<BoxPart>().last {
-        it.parts().any { child -> (child as? drip.renderer.TextPart)?.lines?.words?.toString() == label }
+        it.parts().any { child -> (child as? drip.renderer.TextPart)?.lines?.words == label }
     }
 }
 

@@ -199,7 +199,7 @@ class HttpAnswer(private val app: App) : Http {
         if (!validMime(mime)) throw Broken(Error.Failed("The file type isn't valid"))
         val (stream, size) = openFile(file.path)
         if (size > limit) {
-            runCatching { stream.close() }
+            runCatching { stream.close() }.let {}
             throw Broken(Error.Failed("Files are too large (at most ${formatSize(limit)})"))
         }
         return FileBody(mime, PreparedFile(ByteArray(0), stream, size))
@@ -216,7 +216,7 @@ class HttpAnswer(private val app: App) : Http {
             val size = try {
                 stream.channel.size()
             } catch (error: IOException) {
-                runCatching { stream.close() }
+                runCatching { stream.close() }.let {}
                 throw error
             }
             stream to size
@@ -295,7 +295,7 @@ class HttpAnswer(private val app: App) : Http {
         val length: Long,
     ) {
         fun close() {
-            runCatching { stream.close() }
+            runCatching { stream.close() }.let {}
         }
     }
 

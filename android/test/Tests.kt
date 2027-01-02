@@ -1305,7 +1305,8 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         same(700 to 800, held.width to held.height)
         // What is new goes to its place among the others, and what is gone goes.
         show { box(1, 4, 1, 0, 0, 100, 100, filled(BLUE)).drop(2) }
-        same(listOf(4, 3), main { List((held as android.view.ViewGroup).childCount) { ((held as android.view.ViewGroup).getChildAt(it) as drip.renderer.Part).node!!.id } })
+        val group = held as android.view.ViewGroup
+        same(listOf(4, 3), main { List(group.childCount) { (group.getChildAt(it) as drip.renderer.Part).node!!.id } })
         show { colours(intArrayOf(BLUE.toInt())).look(3, Skin(fill = Ink.at(0))) }
         show { colours(intArrayOf(RED.toInt())) }
         same(RED.toInt(), pixel(500, 800), "another colour inside")

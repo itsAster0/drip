@@ -50,19 +50,19 @@ internal class LoadsService : JobService() {
     private fun loads(params: JobParameters, loads: Loads, load: Load): Outcome {
         val news = News(this, load)
         if (Build.VERSION.SDK_INT >= 34 && params.isUserInitiatedJob) {
-            runCatching { setNotification(params, news.id, news.loading(), JOB_END_NOTIFICATION_POLICY_REMOVE) }
+            runCatching { setNotification(params, news.id, news.loading(), JOB_END_NOTIFICATION_POLICY_REMOVE) }.let {}
         } else {
-            runCatching { news.show() }
+            runCatching { news.show() }.let {}
         }
         val useForeground = load.limits.foreground
         if (useForeground) LoadsForegroundService.begin(this, load)
         val outcome = try {
-            Run(this, loads, load) { runCatching { news.show() } }.load()
+            Run(this, loads, load) { runCatching { news.show() }.let {} }.load()
         } finally {
             if (useForeground) LoadsForegroundService.end(load.number)
         }
-        runCatching { news.gone() }
-        if (load.state == State.Done && load.noticeDone) runCatching { news.done(loads.places.address(load)) }
+        runCatching { news.gone() }.let {}
+        if (load.state == State.Done && load.noticeDone) runCatching { news.done(loads.places.address(load)) }.let {}
         return outcome
     }
 
@@ -70,7 +70,7 @@ internal class LoadsService : JobService() {
     private fun tell(params: JobParameters, loads: Loads, load: Load) {
         fun told() {
             thread {
-                runCatching { loads.change(load) { told = true } }
+                runCatching { loads.change(load) { told = true } }.let {}
                 main.post {
                     telling -= load.number
                     jobFinished(params, false)
@@ -142,7 +142,7 @@ internal class LoadsForegroundService : Service() {
             }
         }
         if (empty) {
-            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }.let {}
             stopSelf()
         }
         return START_NOT_STICKY
@@ -181,7 +181,7 @@ internal class LoadsForegroundService : Service() {
                 foregroundId = 0
             }
         }
-        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }.let {}
         stopSelf()
     }
 
@@ -201,7 +201,7 @@ internal class LoadsForegroundService : Service() {
 
     companion object {
         private const val FALLBACK_ID = Loads.FIRST - 1
-        private val lock = Object()
+        private val lock = Any()
         private val active = LinkedHashMap<Int, Load>()
         private var instance: LoadsForegroundService? = null
         private var promoted = false
@@ -246,7 +246,7 @@ internal class LoadsForegroundService : Service() {
                         }
                     }
                     if (shouldStop) {
-                        runCatching { svc.stopForeground(STOP_FOREGROUND_REMOVE) }
+                        runCatching { svc.stopForeground(STOP_FOREGROUND_REMOVE) }.let {}
                         svc.stopSelf()
                     }
                 }

@@ -12,8 +12,11 @@ private fun World.widget(text: String): View? = showing(text)
 /** The page box around a text of a pager. */
 private fun World.pageAround(text: String): BoxPart {
     var view: View? = widget(text)
-    while (view != null && view !is BoxPart) view = view.parent as? View
-    return view as? BoxPart ?: throw Wrong("no box around \"$text\"")
+    while (view != null) {
+        if (view is BoxPart) return view
+        view = view.parent as? View
+    }
+    throw Wrong("no box around \"$text\"")
 }
 
 /** Units between one view and another along both axes. */

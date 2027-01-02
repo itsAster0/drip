@@ -300,7 +300,7 @@ internal class Shelf private constructor(private val context: Context) {
         // Another one with this number would take the place of one that comes sooner.
         if (wait > 0 && jobs.getPendingJob(JOB) != null) return
         val job = JobInfo.Builder(JOB, ComponentName(context, DrawService::class.java)).setMinimumLatency(wait).setOverrideDeadline(wait).build()
-        runCatching { jobs.schedule(job) }
+        runCatching { jobs.schedule(job) }.let {}
     }
 
     companion object {

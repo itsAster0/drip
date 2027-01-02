@@ -6,7 +6,7 @@ import kotlin.math.abs
 
 private fun World.dotBox(): BoxPart = main {
     renderer.view.parts().filterIsInstance<BoxPart>().last {
-        it.parts().any { child -> (child as? drip.renderer.TextPart)?.lines?.words?.toString() == "Dot" }
+        it.parts().any { child -> (child as? drip.renderer.TextPart)?.lines?.words == "Dot" }
     }
 }
 

@@ -31,7 +31,7 @@ private fun findByLabel(view: View, label: String): View? {
 
 private fun allTexts(view: View, out: MutableList<String>) {
     if (view is drip.renderer.TextPart) {
-        view.lines?.words?.toString()?.let { out += it }
+        view.lines?.words?.let { out += it }
     } else if (view is TextView) {
         view.text?.toString()?.let { out += it }
     }

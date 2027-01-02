@@ -6,7 +6,7 @@ import kotlin.math.abs
 
 private fun World.findBox(label: String): BoxPart = main {
     renderer.view.parts().filterIsInstance<BoxPart>().last {
-        it.parts().any { child -> (child as? drip.renderer.TextPart)?.lines?.words?.toString() == label }
+        it.parts().any { child -> (child as? drip.renderer.TextPart)?.lines?.words == label }
     }
 }
 
@@ -31,7 +31,7 @@ internal val cutHeaderTests: List<Pair<String, World.() -> Unit>> = listOf(
         val scroll = main { renderer.view.parts().filterIsInstance<ScrollPart>().single() }
         val header = main {
             renderer.view.parts().filterIsInstance<BoxPart>().first {
-                it.moves && it.parts().any { child -> (child as? drip.renderer.TextPart)?.lines?.words?.toString() == "Header" }
+                it.moves && it.parts().any { child -> (child as? drip.renderer.TextPart)?.lines?.words == "Header" }
             }
         }
         val (headerLeft, headerTop, headerWidth, headerHeight) = main {

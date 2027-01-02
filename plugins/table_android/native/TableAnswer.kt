@@ -155,7 +155,7 @@ internal class Store(private val file: File) {
             db.setTransactionSuccessful()
         } catch (error: Exception) {
             // Without space SQLite has gone back already, and Android's own error about that would hide this one.
-            runCatching { db.endTransaction() }
+            runCatching { db.endTransaction() }.let {}
             if (error !is Wrong) close()
             throw error
         }

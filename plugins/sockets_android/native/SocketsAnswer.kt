@@ -207,7 +207,7 @@ private class Connection(
     private val openCall: Tries<Unit>,
     private val onDone: () -> Unit,
 ) {
-    private val lock = Object()
+    private val lock = Any()
     private val inbox = ArrayList<InboxItem>()
     private var inboxBytes = 0
     private var nextCall: Tries<List<String>>? = null
@@ -436,7 +436,7 @@ private class Connection(
         val selector = Selector.open()
         selectorRef = selector
         if (cancelled) {
-            runCatching { selector.close() }
+            runCatching { selector.close() }.let {}
             selectorRef = null
             openCall.fail(Error.Offline)
             finishAll(Error.Offline)
@@ -497,9 +497,9 @@ private class Connection(
             openCall.fail(err)
             finishAll(err)
         } finally {
-            runCatching { engine?.closeOutbound() }
-            runCatching { channel?.close() }
-            runCatching { selector.close() }
+            runCatching { engine?.closeOutbound() }.let {}
+            runCatching { channel?.close() }.let {}
+            runCatching { selector.close() }.let {}
             selectorRef = null
         }
     }
@@ -899,10 +899,10 @@ private class Connection(
                             runCatching {
                                 io.wrapStep(ByteBuffer.wrap(it))
                                 io.flushNetOut()
-                            }
+                            }.let {}
                         }
                     } else if (io.netOut.position() > 0) {
-                        runCatching { io.flushNetOut() }
+                        runCatching { io.flushNetOut() }.let {}
                     }
                     finishAll(Error.Offline)
                     return
@@ -966,7 +966,7 @@ private class Connection(
                         runCatching {
                             io.wrapStep(ByteBuffer.wrap(it))
                             io.flushNetOut()
-                        }
+                        }.let {}
                     }
                     finishAll(Error.TimedOut)
                     return
@@ -1087,6 +1087,7 @@ private class TlsIo(
                 SSLEngineResult.Status.BUFFER_OVERFLOW -> netOut = grow(netOut, engine.session.packetBufferSize)
                 SSLEngineResult.Status.CLOSED -> throw IOException("TLS closed")
                 SSLEngineResult.Status.BUFFER_UNDERFLOW -> return
+                null -> throw IOException("TLS closed")
             }
         }
     }
@@ -1145,6 +1146,7 @@ private class TlsIo(
                     return appIn.position()
                 }
                 SSLEngineResult.Status.CLOSED -> return if (appIn.position() > 0) appIn.position() else -1
+                null -> throw IOException("TLS closed")
             }
         }
         return appIn.position()
@@ -1175,6 +1177,7 @@ private class TlsIo(
                     if (n < 0) return false
                 }
                 SSLEngineResult.Status.CLOSED -> return false
+                null -> return false
             }
         }
     }

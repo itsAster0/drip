@@ -127,7 +127,7 @@ internal class WsServer(private val handler: (WsRequest) -> Unit) : AutoCloseabl
 
     override fun close() {
         running = false
-        runCatching { server.close() }
+        runCatching { server.close() }.let {}
     }
 
     private fun serve(socket: SSLSocket) {

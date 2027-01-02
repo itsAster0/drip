@@ -56,7 +56,7 @@ class Keyboard : InputMethodService() {
             }
             'L' -> listens = true
             'D' -> listens = false
-            'S' -> if (text != null) slow = text.toString().toLong()
+            'S' -> if (text != null) slow = text.toLong()
             'd' -> to.deleteSurroundingText(1, 0)
         }
     }

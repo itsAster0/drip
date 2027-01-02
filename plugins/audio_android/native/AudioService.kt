@@ -105,7 +105,7 @@ internal class AudioService : Service() {
         session.setMetadata(meta.build())
         val notification = notification(item)
         if (shown) {
-            runCatching { news.notify(id, notification) }
+            runCatching { news.notify(id, notification) }.let {}
             return
         }
         try {
@@ -220,7 +220,7 @@ internal class AudioService : Service() {
         fun killForTest() {
             val old = one ?: return
             one = null
-            runCatching { old.stopForeground(Service.STOP_FOREGROUND_REMOVE) }
+            runCatching { old.stopForeground(Service.STOP_FOREGROUND_REMOVE) }.let {}
             old.stopSelf()
         }
     }

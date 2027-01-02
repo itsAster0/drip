@@ -31,7 +31,7 @@ class LinesAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Lines {
         call.onCancel {
             all.remove(call.number)
             messages.end(Error.Offline)
-            open.get()?.let { active -> thread(isDaemon = true) { runCatching { active.disconnect() } } }
+            open.get()?.let { active -> thread(isDaemon = true) { runCatching { active.disconnect() }.let {} } }
         }
         call.work {
             var opened = false
@@ -113,6 +113,7 @@ class LinesAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Lines {
 
 /** What has come and isn't with the script yet. The thread of the connection writes it, and the engine's asks. */
 private class Messages(private val most: Int) {
+    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN") // Only Java's own object can wait.
     private val lock = Object()
     private var waiting = ArrayList<String>()
     private var size = 0

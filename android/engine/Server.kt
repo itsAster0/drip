@@ -494,9 +494,9 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
             current()
             val new = download(route) { previewEnded = true }
             if (previewEnded && joinedAtStart != null) {
-                channels?.leavePreview(joinedAtStart)
+                channels.leavePreview(joinedAtStart)
                 current()
-                last.channel = channels?.asks
+                last.channel = channels.asks
             }
             // Not when the user has joined another channel meanwhile.
             val sameChannel = channels?.asks == asks || (previewEnded && channels?.joined == null)
@@ -505,9 +505,9 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
             if (new != null) new to "an update is here for the next start" else UpdateState.Nothing to "there is no update"
         } catch (error: Exception) {
             if (previewEnded && joinedAtStart != null) {
-                channels?.leavePreview(joinedAtStart)
+                channels.leavePreview(joinedAtStart)
                 current()
-                last.channel = channels?.asks
+                last.channel = channels.asks
             }
             // Offline, a server that is broken, or a file that isn't what was signed.
             waits = updates.ready()

@@ -613,7 +613,7 @@ val audioWebTests: List<Pair<String, World.() -> Unit>> = listOf(
             Web.raw = { _, path, _, body, _, _ ->
                 hangs.countDown()
                 // Ends when the phone hangs up.
-                runCatching { body.read() }
+                runCatching { body.read() }.let {}
                 Web.left += path
                 true
             }

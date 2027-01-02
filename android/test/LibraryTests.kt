@@ -255,7 +255,7 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
             rows.zipWithNext { a, b ->
                 same(a.number + 1, b.number, "the next row")
                 check(b.top - a.bottom in 1..60) { "${b.top - a.bottom} pixels between ${a.number} and ${b.number}" }
-            }
+            }.let {}
             check(rows.last().bottom >= height - 200) {
                 val at = main { renderer.view.parts().filterIsInstance<ScrollPart>().single().scrollY }
                 "the last row ends at ${rows.last().bottom} of $height. The page is at $at with the rows ${rows.first().number} to ${rows.last().number}. Before: $sent"

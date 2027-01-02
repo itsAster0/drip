@@ -79,7 +79,7 @@ internal class DrawService : JobService() {
                 next(shelf.placed())
             } catch (_: Exception) {
                 busy = false
-                runCatching { jobFinished(params, false) }
+                runCatching { jobFinished(params, false) }.let {}
             }
         }
         return true
@@ -116,7 +116,7 @@ internal class Pressed : BroadcastReceiver() {
         runCatching {
             val job = JobInfo.Builder(Shelf.JOB + 1, service).setOverrideDeadline(0).build()
             jobs.enqueue(job, item)
-        }
+        }.let {}
     }
 }
 
@@ -142,13 +142,13 @@ internal class PressService : JobService() {
         val segments = item.intent.data?.pathSegments
         val wakes = (application as? Home)?.wakes
         if (segments == null || segments.size < 2 || wakes == null) {
-            runCatching { params.completeWork(item) }
+            runCatching { params.completeWork(item) }.let {}
             return next(params)
         }
         val (widget, button) = segments
         WidgetsEvents.pressed(wakes, Press(widget, button)) {
             main.post {
-                if (!stopped) runCatching { params.completeWork(item) }
+                if (!stopped) runCatching { params.completeWork(item) }.let {}
                 next(params)
             }
         }

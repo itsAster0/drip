@@ -246,7 +246,7 @@ internal class Loads private constructor(private val context: Context) {
         }
         val planned = job().setRequiresCharging(load.charging && load.isOpen)
         if (wait > 0L) planned.setMinimumLatency(wait)
-        runCatching { jobs.schedule(planned.build()) }
+        runCatching { jobs.schedule(planned.build()) }.let {}
     }
 
     // The list on the disk.
@@ -295,7 +295,7 @@ internal class Loads private constructor(private val context: Context) {
                     it.retryAt = optLong("retry_at", 0L)
                 }
             }
-        }
+        }.let {}
         next = maxOf(next, all.maxOfOrNull { it.number + 1 } ?: 1)
     }
 

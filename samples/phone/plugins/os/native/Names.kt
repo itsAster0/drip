@@ -84,9 +84,9 @@ internal fun fit(value: Any?, type: Class<*>): Any? = when {
     value == null || value === TooNew -> if (type.isPrimitive && type != Void.TYPE) throw Wrong("nothing, for a `${type.name}`") else null
     value is Hidden -> fit(value.value, type)
     value is Long -> when (type) {
-        Long::class.java, java.lang.Long::class.java -> value
-        Float::class.java, java.lang.Float::class.java -> value.toFloat()
-        Double::class.java, java.lang.Double::class.java -> value.toDouble()
+        Long::class.java, Long::class.javaObjectType -> value
+        Float::class.java, Float::class.javaObjectType -> value.toFloat()
+        Double::class.java, Double::class.javaObjectType -> value.toDouble()
         // A colour such as 0xFF000000 is one too.
         Int::class.java -> if (value in Int.MIN_VALUE..0xFFFF_FFFFL) value.toInt() else throw Wrong("a number that is too large for an `int`")
         Short::class.java -> if (value in Short.MIN_VALUE..Short.MAX_VALUE) value.toShort() else throw Wrong("a number that is too large for a `short`")
@@ -96,7 +96,7 @@ internal fun fit(value: Any?, type: Class<*>): Any? = when {
     }
     value is Double -> when (type) {
         Double::class.java -> value
-        Float::class.java, java.lang.Float::class.java -> value.toFloat()
+        Float::class.java, Float::class.javaObjectType -> value.toFloat()
         else -> if (type.isInstance(value)) value else unfit("a `num`", type)
     }
     value is Boolean -> if (type == Boolean::class.java || type.isInstance(value)) value else unfit("a `bool`", type)

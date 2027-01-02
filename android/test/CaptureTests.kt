@@ -9,7 +9,7 @@ import drip.renderer.TextPart
 import java.io.File
 
 private fun allShownTexts(view: View, target: MutableList<String>) {
-    if (view is TextPart) view.lines?.words?.toString()?.let { target += it }
+    if (view is TextPart) view.lines?.words?.let { target += it }
     if (view is ViewGroup) {
         for (i in 0 until view.childCount) allShownTexts(view.getChildAt(i), target)
     }
