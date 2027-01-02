@@ -39,9 +39,9 @@ value of every type.
 | `x.refresh()` | `loading = true`. When the event pauses or ends, the engine starts the fetch, or lets the one that runs go on |
 | `x.expire()` | `old = true` |
 | `x.get()` | The value when there is one that isn't old. Otherwise `Single` of `fetch`, which joins one that runs |
-| `answer(x, value)`, `answer(seats(1), value)` | Sets `value`, and `updated` to `false, 1`. That says that it was given by hand: it's never old and never fetched. Other inputs are fetched as always |
+| `answer(x, value)`, `answer(seats(1), value)`, `answer(seats, value)`, `answer(seats, bus => value)` | Sets `value`, and `updated` to `false, 1` (or `false, 2 + ver` for a catch-all). That says that it was given by hand: it's never old and never fetched. An exact `answer(seats(1), ..)` always takes priority over a catch-all `answer(seats, ..)` |
 | `fresh for`, `keep for` | A state. When it's worked out, a start with `after` sets it again |
-| `on x.changed`, `on seats(1).changed` | A start that takes a list of changes out of a hidden state, where `fetch` put them. The state is in the scope of the `on` |
+| `on x.changed`, `on seats(1).changed`, `on Account.courses.changed` | A start that takes a list of changes out of a hidden state, where `fetch` put them. The state is in the scope of the `on` |
 
 **Why `refresh()` sets a state:** the screen shows that it's loading in the same moment, and `else undo` takes it back like
 anything else.
@@ -59,14 +59,16 @@ that the network is back.
 - **Old** is what was expired, what is older than `fresh`, and what came from the future, because the clock was set back. Without
   `fresh`, everything is that wasn't fetched since the app opened. What was never fetched isn't old: there is nothing yet.
 - **It fetches** what is shown and is old or was never fetched, and what `refresh()` asked for. Nothing else. What only a screen under
-  another one shows isn't fetched before that one is seen again.
+  another one shows isn't fetched before that one is seen again. When several fetches wait together (including in `flow.limited`),
+  what is shown on the open screen or waited on by `get()` goes ahead of covered screens and background `refresh()` calls.
 - **After a failure** it waits 1 to 2 seconds (half to full, chosen at random), then twice as long each time, up to 2.5 to 5 minutes. The network coming back, or showing it again,
   ends the wait. `refresh()` never waits, and `expire()` changes nothing about it. When the clock was set back, the wait counts from that time, so it never gets longer.
 - **When no open screen shows it any more**, the fetch is cancelled, unless a `get()` waits for it. The state stays.
 - **After a good fetch** it sets `updated`, and `old` to false. When the script said `expire()` while the fetch ran, it stays old and
   is fetched again: the answer may be from before the change. A fetch that failed or was cancelled takes that `expire()` with it.
-- **Older than `keep`:** `value`, `updated` and `old` become zero, also on the phone. That happens at a `tick`, shown or not, and when a
-  scope opens.
+- **Older than `keep`:** `value`, `updated` and `old` become zero, also on the phone. That happens at a `tick`, shown or not (also while
+  its scope is closed), and when a scope opens. Closing and reopening a scope with the same key within `keep for` keeps non-expired
+  answers per full scope key path; `Scope.forget(key)`, cache clearing, and memory pressure wipe them immediately.
 - **Places for inputs** that nobody shows go when there are more than 32, those left longest ago first. A `saved` one is still on the
   phone. One that a test gave an answer stays, because it could never be fetched again.
 - **What the engine sets can't be undone.** A note about such a cell is dropped, as for any later change.
@@ -190,9 +192,10 @@ take back what the server said.
 list. `old` is a copy, made only when somebody listens. A new order alone is no change. The first answer isn't one either. When the
 last `on` still runs, the changes wait and come together.
 
-**The `on` can be in a scope inside of the one of the source.** It hears of what changes while its scope is open. What came before that
-is no news to it. For a source with inputs, `fetch` works out the inputs that the `on` names, and leaves the changes there only when they
-are its own.
+**The `on` can be in any scope:** inside the source's scope, in an outer or sibling scope, or at the top level (`on Account.courses.changed`,
+`on Account.folder("inbox").changed`). It hears of what changes while its own scope is open; what came before that is no news to it.
+For a source with inputs (or an instance-scoped listener), `fetch` works out the target scope and inputs that the `on` names, and leaves
+the changes there only when they match.
 
 After the answer, the engine runs each of these starts in every open scope of its kind, and those without changes are over at once. It
 could also have been a start with `after`, which needs nothing new in the module. But what such a start sets starts no other, so an
@@ -223,4 +226,4 @@ The slowest took 1.9 ms. A screen with 120 pictures a second has 8.3 ms for each
 
 ## Left out for now
 
-See [later.md](later.md#d-language-engine-and-runtime) for the full list of deferred source features (sources inside views, `Source<T>` values, `on x.changed` outside scope, catch-all test answers, priority fetching, and `keep for` across closed scopes). After a bug in a fetch, `error` stays `nil` and the engine retries as after a failure.
+See [later.md](later.md#d-language-engine-and-runtime) for the remaining deferred source and scope features (sources inside views, `Source<T>` values, and user-declared multi-instance scopes). After a bug in a fetch, `error` stays `nil` and the engine retries as after a failure.

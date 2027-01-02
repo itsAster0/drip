@@ -37,11 +37,12 @@ impl Outside for Said {
 }
 
 /// Real plugins that some of the tests use. Only the ones that a file names get into its module.
-const PLUGINS: [(&str, &str); 3] = [
+const PLUGINS: [(&str, &str); 4] = [
     (
         "background",
         include_str!("../../../../plugins/background.drip"),
     ),
+    ("flow", include_str!("../../../../plugins/flow.drip")),
     ("http", include_str!("../../../../plugins/http.drip")),
     ("outbox", include_str!("../../../../plugins/outbox.drip")),
 ];

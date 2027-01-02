@@ -55,6 +55,34 @@ enum Own {
     Other,
 }
 
+/// Full scope key path from the app down to a scope: `(kind, key_values)` at each level.
+/// Including every ancestor ensures keys in different outer scopes never collide or leak.
+pub(super) type ScopePath = Vec<(u32, Vec<Value>)>;
+
+/// Cached in-memory value of a `keep for` source whose scope closed while still within its `keep for` window.
+struct Stashed {
+    path: ScopePath,
+    fetch: u32,
+    value_first: u32,
+    updated_first: u32,
+    old_first: u32,
+    value: Kept,
+    updated: Kept,
+    old: Kept,
+    fetched: bool,
+    expires_at: i64,
+    order: u64,
+}
+
+/// Tracks a `saved source` with `keep for` in a closed scope so `tick` can expire it on disk.
+struct SavedExpiry {
+    path: ScopePath,
+    fetch: u32,
+    answer_key: Vec<u8>,
+    fetched: bool,
+    expires_at: i64,
+}
+
 /// A state of a source that was set, so somebody has to look at it.
 #[derive(Clone, Copy, PartialEq)]
 struct Touch {
@@ -85,6 +113,16 @@ pub(super) struct Sources {
     away: bool,
     /// State for jittering source retry delays across phones.
     jitter: u64,
+    /// Non-expired `keep for` answers from closed scopes, keyed by full ancestor scope path.
+    stashed: Vec<Stashed>,
+    /// Closed `saved source` entries with `keep for`, so `tick` can remove them once expired.
+    saved_expiries: Vec<SavedExpiry>,
+    /// Staged `(scope, state_first, kept)` values offered to `Vm::open` during scope reopen.
+    pub(super) pending: Vec<(u64, u32, Kept)>,
+    /// Fetches whose `Place::fetched` should be restored to `true` after `open_states` succeeds.
+    pending_fetched: Vec<u32>,
+    /// Monotonic counter for LRU eviction of `stashed`.
+    stash_order: u64,
 }
 
 impl Sources {
@@ -101,6 +139,11 @@ impl Sources {
             crowded: false,
             away: false,
             jitter: DEFAULT_JITTER,
+            stashed: Vec::new(),
+            saved_expiries: Vec::new(),
+            pending: Vec::new(),
+            pending_fetched: Vec::new(),
+            stash_order: 0,
         }
     }
 
@@ -147,6 +190,34 @@ impl Sources {
         let all = &self.all;
         self.places
             .retain(|place| all.iter().any(|it| it.fetch == place.fetch));
+        self.stashed.retain(|entry| {
+            all.iter().any(|it| {
+                it.keep.is_some()
+                    && it.value == entry.value_first
+                    && it.updated == entry.updated_first
+                    && it.old == entry.old_first
+            })
+        });
+        self.saved_expiries.retain(|entry| {
+            all.iter()
+                .any(|it| it.keep.is_some() && it.fetch == entry.fetch)
+        });
+    }
+
+    pub(super) fn clear_stashed(&mut self) -> bool {
+        let had = !self.stashed.is_empty();
+        self.stashed.clear();
+        had
+    }
+
+    pub(super) fn prune_stashed(&mut self, now: i64) {
+        self.stashed.retain(|entry| now < entry.expires_at);
+    }
+
+    pub(super) fn forget_stashed_prefix(&mut self, prefix: &[(u32, Vec<Value>)]) {
+        self.stashed.retain(|entry| !entry.path.starts_with(prefix));
+        self.saved_expiries
+            .retain(|entry| !entry.path.starts_with(prefix));
     }
 
     pub fn any(&self) -> bool {
@@ -245,6 +316,13 @@ impl Sources {
         self.with(fetch).is_some()
     }
 
+    pub(super) fn seen_of(&self, scope: u64, fetch: u32) -> Seen {
+        self.places
+            .iter()
+            .find(|place| (place.scope, place.fetch) == (scope, fetch))
+            .map_or(Seen::Not, |place| place.seen)
+    }
+
     fn place(&mut self, scope: u64, fetch: u32) -> &mut Place {
         let is = |place: &Place| (place.scope, place.fetch) == (scope, fetch);
         let at = self.places.iter().position(is).unwrap_or_else(|| {
@@ -281,6 +359,84 @@ fn wait(tries: u32) -> i64 {
     (FIRST << tries.saturating_sub(1).min(20)).min(LONGEST)
 }
 
+/// Captures a state value (including any reachable record graph) into a standalone `Kept` snapshot,
+/// respecting depth and size caps and rejecting non-restorable values (scopes, closures).
+fn snapshot_state(vm: &impl Interpreter, scope: u64, first: u32) -> Option<Kept> {
+    const MAX_ROWS: usize = 4_096;
+    const MAX_VALUES: usize = 65_536;
+    let raw_values = vm.state_values(scope, first)?;
+    let mut kept = Kept::default();
+    let mut row_map = std::collections::HashMap::<Row, u32>::new();
+    let mut queue = std::collections::VecDeque::<(Row, u32)>::new();
+    let mut total = 0usize;
+
+    fn convert(
+        value: Value,
+        depth: usize,
+        row_map: &mut std::collections::HashMap<Row, u32>,
+        queue: &mut std::collections::VecDeque<(Row, u32)>,
+        total: &mut usize,
+    ) -> Option<Value> {
+        if depth > Value::DEEPEST || *total >= MAX_VALUES {
+            return None;
+        }
+        *total += 1;
+        match value {
+            Value::Nil | Value::Int(_) | Value::Num(_) | Value::Bool(_) | Value::Text(_) => {
+                Some(value)
+            }
+            Value::List(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items {
+                    out.push(convert(item, depth + 1, row_map, queue, total)?);
+                }
+                Some(Value::List(out))
+            }
+            Value::Map(entries) => {
+                let mut out = Vec::with_capacity(entries.len());
+                for (k, v) in entries {
+                    let k = convert(k, depth + 1, row_map, queue, total)?;
+                    let v = convert(v, depth + 1, row_map, queue, total)?;
+                    out.push((k, v));
+                }
+                Some(Value::Map(out))
+            }
+            Value::Row(row) => {
+                let idx = if let Some(&idx) = row_map.get(&row) {
+                    idx
+                } else {
+                    let idx = row_map.len();
+                    if idx >= MAX_ROWS {
+                        return None;
+                    }
+                    let idx = idx as u32;
+                    row_map.insert(row, idx);
+                    queue.push_back((row, idx));
+                    idx
+                };
+                Some(Value::Kept(idx))
+            }
+            // Scopes and closures (`Record([])`) cannot be restored across close/reopen.
+            Value::Scope(_) | Value::Record(_) | Value::Kept(_) => None,
+        }
+    }
+
+    for value in raw_values {
+        kept.values
+            .push(convert(value, 0, &mut row_map, &mut queue, &mut total)?);
+    }
+    while let Some((row, idx)) = queue.pop_front() {
+        let fields = vm.row_values(row)?;
+        let mut out = Vec::with_capacity(fields.len());
+        for field in fields {
+            out.push(convert(field, 0, &mut row_map, &mut queue, &mut total)?);
+        }
+        debug_assert_eq!(kept.rows.len(), idx as usize);
+        kept.rows.push(out);
+    }
+    Some(kept)
+}
+
 /// What the app says about sources.
 impl<I: Interpreter + Draws> Live<I> {
     /// Seeds the random jitter added to source retry delays. Replays pass the same seed so timings repeat.
@@ -301,7 +457,9 @@ impl<I: Interpreter + Draws> Live<I> {
             }
             self.views.shorten_toast(now);
         }
-        if back || now >= self.sources.due {
+        self.sources.prune_stashed(now);
+        let expired_saved = self.expire_closed_saved(now);
+        if back || now >= self.sources.due || expired_saved {
             self.sources.due = i64::MAX;
             self.touch_sources();
             self.settle(out);
@@ -496,6 +654,29 @@ impl<I: Interpreter + Draws> Live<I> {
         self.tasks.iter().any(waits)
     }
 
+    /// Fetch priority for `(scope, fetch)`:
+    /// `0` = actively shown on the open screen or waited on by an active `get()`,
+    /// `1` = shown on a covered screen underneath another screen,
+    /// `2` = background / not shown.
+    pub(super) fn fetch_priority(&self, scope: u64, fetch: u32) -> u8 {
+        let seen = self.sources.seen_of(scope, fetch);
+        if seen == Seen::Now {
+            return 0;
+        }
+        let waited = self
+            .tasks
+            .iter()
+            .any(|t| t.is(Job::Source, scope, fetch) && self.is_waited_for(t.number));
+        if waited {
+            return 0;
+        }
+        match seen {
+            Seen::Now => 0,
+            Seen::Covered => 1,
+            Seen::Not => 2,
+        }
+    }
+
     /// The scope for these inputs, for the running task.
     pub(super) fn open_many(
         &mut self,
@@ -528,6 +709,218 @@ impl<I: Interpreter + Draws> Live<I> {
             self.scopes.keep(number, Stay::Left(since));
         }
         Some(number)
+    }
+
+    /// Full scope key path from the app down to `scope`, or `None` if `scope` or any ancestor is unkeyed (such as a view).
+    pub(super) fn scope_path(&self, scope: u64) -> Option<ScopePath> {
+        let mut chain = Vec::new();
+        for s in self.scopes.around(scope) {
+            if s.number == APP {
+                break;
+            }
+            if s.key == 0 {
+                return None;
+            }
+            chain.push((s.kind, self.vm.key_values(s.key)));
+        }
+        chain.reverse();
+        Some(chain)
+    }
+
+    /// Full scope key path for a scope being opened inside `parent` with `(kind, key)`.
+    pub(super) fn open_scope_path(&self, parent: u64, kind: u32, key: u64) -> Option<ScopePath> {
+        if key == 0 {
+            return None;
+        }
+        let mut path = if parent == APP {
+            Vec::new()
+        } else {
+            self.scope_path(parent)?
+        };
+        path.push((kind, self.vm.key_values(key)));
+        Some(path)
+    }
+
+    /// Removes any stashed `keep for` entries under `(parent, kind, key)`.
+    pub(super) fn forget_stashed(&mut self, parent: u64, kind: u32, key: u64) {
+        if let Some(prefix) = self.open_scope_path(parent, kind, key) {
+            self.sources.forget_stashed_prefix(&prefix);
+        }
+    }
+
+    /// Saves non-expired `keep for` source values of `scope` before it closes, so reopening the same key
+    /// within the `keep for` window preserves still-valid cached values.
+    pub(super) fn stash_scope(&mut self, scope: u64, kind: u32) {
+        let Some(path) = self.scope_path(scope) else {
+            return;
+        };
+        if path.is_empty() {
+            return;
+        }
+        let now = self.sources.now;
+        let cap = self.settings.kept as usize;
+        let indices: Vec<usize> = self.sources.of_kind(kind).collect();
+        for at in indices {
+            let source = self.sources.all[at].clone();
+            if source.keep.is_none() {
+                continue;
+            }
+            let Some(held) = self.held(scope, &source) else {
+                continue;
+            };
+            let (Some(Some(updated_at)), Some(keep_ms)) = (held.updated, held.keep) else {
+                continue;
+            };
+            let expires_at = updated_at.saturating_add(keep_ms);
+            if now >= expires_at {
+                continue;
+            }
+            let fetched = self
+                .sources
+                .places
+                .iter()
+                .find(|p| (p.scope, p.fetch) == (scope, source.fetch))
+                .is_some_and(|p| p.fetched);
+            if let Some(answer_key) = self
+                .store
+                .as_ref()
+                .and_then(|store| store.answer(scope, source.value))
+            {
+                self.sources
+                    .saved_expiries
+                    .retain(|it| it.answer_key != answer_key);
+                self.sources.saved_expiries.push(SavedExpiry {
+                    path: path.clone(),
+                    fetch: source.fetch,
+                    answer_key,
+                    fetched,
+                    expires_at,
+                });
+                continue;
+            }
+            if cap == 0 {
+                continue;
+            }
+            let (Some(value), Some(updated), Some(old)) = (
+                snapshot_state(&self.vm, scope, source.value),
+                snapshot_state(&self.vm, scope, source.updated),
+                snapshot_state(&self.vm, scope, source.old),
+            ) else {
+                continue;
+            };
+            self.sources
+                .stashed
+                .retain(|it| !(it.path == path && it.value_first == source.value));
+            self.sources.prune_stashed(now);
+            while self.sources.stashed.len() >= cap {
+                if let Some((oldest, _)) = self
+                    .sources
+                    .stashed
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, it)| it.order)
+                {
+                    self.sources.stashed.remove(oldest);
+                } else {
+                    break;
+                }
+            }
+            self.sources.stash_order += 1;
+            let order = self.sources.stash_order;
+            self.sources.stashed.push(Stashed {
+                path: path.clone(),
+                fetch: source.fetch,
+                value_first: source.value,
+                updated_first: source.updated,
+                old_first: source.old,
+                value,
+                updated,
+                old,
+                fetched,
+                expires_at,
+                order,
+            });
+        }
+    }
+
+    /// Stages any non-expired stashed `keep for` entries for a scope being opened so `Vm::open` restores them.
+    pub(super) fn stage_stashed(&mut self, scope: u64, parent: u64, kind: u32, key: u64) {
+        self.sources.pending.clear();
+        self.sources.pending_fetched.clear();
+        let Some(path) = self.open_scope_path(parent, kind, key) else {
+            return;
+        };
+        let now = self.sources.now;
+        self.sources.prune_stashed(now);
+        let mut at = 0;
+        while at < self.sources.saved_expiries.len() {
+            if self.sources.saved_expiries[at].path == path {
+                let entry = self.sources.saved_expiries.remove(at);
+                if now < entry.expires_at && entry.fetched {
+                    self.sources.pending_fetched.push(entry.fetch);
+                }
+            } else {
+                at += 1;
+            }
+        }
+        let mut at = 0;
+        while at < self.sources.stashed.len() {
+            if self.sources.stashed[at].path == path {
+                let entry = self.sources.stashed.remove(at);
+                if now < entry.expires_at {
+                    self.sources
+                        .pending
+                        .push((scope, entry.value_first, entry.value));
+                    self.sources
+                        .pending
+                        .push((scope, entry.updated_first, entry.updated));
+                    self.sources
+                        .pending
+                        .push((scope, entry.old_first, entry.old));
+                    if entry.fetched {
+                        self.sources.pending_fetched.push(entry.fetch);
+                    }
+                }
+            } else {
+                at += 1;
+            }
+        }
+    }
+
+    /// Completes staging after `Vm::open`: clears temporary `Kept` buffers and restores `Place::fetched`.
+    pub(super) fn finish_staged(&mut self, scope: u64, good: bool) {
+        self.sources.pending.clear();
+        let fetched = std::mem::take(&mut self.sources.pending_fetched);
+        if good {
+            for fetch in fetched {
+                let restored = self
+                    .sources
+                    .with(fetch)
+                    .and_then(|at| self.held(scope, &self.sources.all[at]))
+                    .is_some_and(|h| h.updated.is_some());
+                if restored {
+                    self.sources.place(scope, fetch).fetched = true;
+                }
+            }
+        }
+    }
+
+    /// Expires closed `saved source` entries whose `keep for` window elapsed while their scope was closed.
+    fn expire_closed_saved(&mut self, now: i64) -> bool {
+        let mut expired = false;
+        let mut at = 0;
+        while at < self.sources.saved_expiries.len() {
+            if now >= self.sources.saved_expiries[at].expires_at {
+                let entry = self.sources.saved_expiries.remove(at);
+                if let Some(store) = &mut self.store {
+                    store.expire_closed(&entry.answer_key);
+                    expired = true;
+                }
+            } else {
+                at += 1;
+            }
+        }
+        expired
     }
 
     /// A scope opened, maybe with values from the phone. The script can use them right away, so they have the right age.
@@ -712,11 +1105,22 @@ impl<I: Interpreter + Draws> Live<I> {
             (self.sources.places).retain(|place| scopes.is_open(place.scope));
             return true;
         }
+        let next = self
+            .sources
+            .touched
+            .iter()
+            .enumerate()
+            .min_by_key(|&(_, t)| {
+                let fetch = self.sources.all[t.source].fetch;
+                self.fetch_priority(t.scope, fetch)
+            })
+            .map(|(at, _)| at)
+            .expect("touched is not empty");
         let Touch {
             scope,
             source: at,
             old: expired,
-        } = self.sources.touched.remove(0);
+        } = self.sources.touched.remove(next);
         if !self.scopes.is_open(scope) {
             return true;
         }
@@ -931,9 +1335,15 @@ impl<I: Interpreter + Draws> Live<I> {
     fn has_answer(&mut self, scope: u64, source: usize) {
         let source = self.sources.all[source].clone();
         let now = self.sources.now;
+        let catch_all = matches!(
+            self.vm.state_values(scope, source.updated).as_deref(),
+            Some([Value::Bool(false), Value::Int(n)]) if *n >= 3
+        );
         let place = self.sources.place(scope, source.fetch);
         (place.fetched, place.failed) = (true, false);
-        self.keep(scope, source.updated, &[1, now as u64]);
+        if !catch_all {
+            self.keep(scope, source.updated, &[1, now as u64]);
+        }
         self.keep(scope, source.old, &[0]);
         for &start in &source.changed {
             let kind = self.versions[0].start(start).map(|it| it.kind);

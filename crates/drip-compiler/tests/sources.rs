@@ -74,26 +74,33 @@ fn everything_passes() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// `answer(of, ..)` would be for all inputs at once. It's refused, and says what to write.
+/// `answer(of, ..)` covers all inputs of a parameterized source, while exact `answer(of(1), ..)` wins.
 #[test]
-fn one_answer_for_all_inputs_says_so() {
-    let text = "source of(n: int): [int] = load(n)\nfn load(n: int) -> [int]! {\n  wait(1s)\n  return [n]\n}\ntest \"all\" { answer(of, []) }";
-    let app = check(&[Source {
-        name: "main",
-        text,
-        plugin: false,
-    }]);
-    let app = app.app.unwrap_or_else(|| panic!("{:?}", app.errors));
-    let test = (app.decls.iter())
-        .position(|it| matches!(it.kind, DeclKind::Test(_)))
-        .unwrap();
-    let built = build_to_run(&app, &[test]).unwrap_or_else(|errors| panic!("{errors:?}"));
-    let Err(errors) = &built.runs[0].func else {
-        panic!("it ran");
-    };
-    let shown = errors[0].show_in(&[("main", text)]);
-    assert!(shown.contains("One answer for all inputs"), "{shown}");
-    assert!(shown.contains("answer(seats(1), ..)"), "{shown}");
+fn catch_all_source_answer_works_in_screens_and_tests() {
+    let text = r#"
+state fetches = 0
+source seats(bus: int): [text] = load(bus)
+fn load(bus: int) -> [text]! {
+  fetches += 1
+  wait(1s)
+  return ["live:{bus}"]
+}
+
+screen Bus(n: int) {
+  text(seats(n).value.join(","))
+}
+
+test "catch-all with screen and exact override" {
+  answer(seats, n => ["bus:{n}"])
+  answer(seats(1), ["vip"])
+  open(Bus(1))
+  check(shows("vip"))
+  open(Bus(5))
+  check(shows("bus:5"))
+  check(fetches == 0)
+}
+"#;
+    runs(text);
 }
 
 /// Runs the first test of a script.

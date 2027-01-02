@@ -494,3 +494,211 @@ test "let binds a source in functions and scopes" {
   wait(2s)
   check(inbox.value == ["mail of 9"])
 }
+
+// Catch-all test answers for parameterized sources.
+
+test "catch-all constant answer covers every input and never fetches" {
+  answer(seats, 42)
+  check(seats(1, false).value == 42)
+  check(seats(9, true).value == 42)
+  let got = seats(7, false).get() else fail
+  check(got == 42)
+  seats(7, false).refresh()
+  wait(5s)
+  Clock.move(100d)
+  wait(1s)
+  check(fetches == 0)
+  check(!seats(7, false).loading && !seats(7, false).is_old)
+}
+
+test "catch-all function answer computes per input and exact answer takes priority" {
+  answer(seats(1, false), 99)
+  answer(seats, (bus, night) => bus * 100 + if night { 5 } else { 0 })
+  answer(seats(2, true), 77)
+  check(seats(1, false).value == 99)
+  check(seats(2, true).value == 77)
+  check(seats(3, false).value == 300)
+  check(seats(3, true).value == 305)
+  let got = seats(4, true).get() else fail
+  check(got == 405)
+  check(fetches == 0)
+
+  // Updating the catch-all updates other inputs while preserving exact answers.
+  answer(seats, (bus, _) => bus + 1)
+  check(seats(1, false).value == 99)
+  check(seats(2, true).value == 77)
+  check(seats(3, false).value == 4)
+  check(fetches == 0)
+}
+
+test "catch-all answer can fail for some or all inputs" {
+  answer(seats, (bus, _) => {
+    if bus < 0 { fail("bad bus") }
+    return bus * 2
+  })
+  check(seats(5, false).value == 10)
+  check(seats(5, false).error == nil)
+  check(seats(-2, false).value == nil)
+  let why = seats(-2, false).error else { fail("expected error") }
+  check(why.message == "bad bus")
+  let got = seats(-3, false).get() else err {
+    check(err.message == "bad bus")
+    return
+  }
+  check(got == -1)
+}
+
+test "catch-all answer works for scoped parameterized sources" {
+  let one = Account.open(1) { answer(folder, name => ["demo:{name}"]) }
+  check(one.kept_folder("inbox") == ["demo:inbox"])
+  let got = one.read_folder("sent") else fail
+  check(got == ["demo:sent"])
+  answer(one.folder("vip"), ["only vip"])
+  check(one.kept_folder("vip") == ["only vip"])
+  check(one.kept_folder("other") == ["demo:other"])
+
+  let two = Account.open(2)
+  let live = two.read_folder("inbox") else fail
+  check(live == ["inbox of 2"])
+}
+
+// `on x.changed` outside the source's scope.
+
+state outside_log: [text] = []
+state scoped_spots: [Spot] = []
+
+scope Fleet(key id: int) {
+  source routes: [Spot] = fetch_fleet(id)
+  source depot(name: text): [Spot] = fetch_depot(id, name)
+}
+scope Branch(key code: text) in Fleet {
+  source cars: [Spot] = fetch_depot(id, code)
+}
+scope Monitor(key tag: text) {
+  on Fleet.routes.changed { changes => outside_log.push("mon:{tag}:{changes.len}") }
+}
+fn open_branch(code: text) -> Branch in Fleet { Branch.open(code) }
+fn fetch_fleet(id: int) -> [Spot]! {
+  wait(1s)
+  return scoped_spots.map(it => Spot { id: it.id, name: "{it.name}:{id}" })
+}
+fn fetch_depot(id: int, name: text) -> [Spot]! {
+  wait(1s)
+  return scoped_spots.map(it => Spot { id: it.id, name: "{it.name}:{id}:{name}" })
+}
+
+on Fleet.routes.changed { changes => outside_log.push("top:{changes.len}") }
+on Fleet.depot("main").changed { changes => outside_log.push("main:{changes.len}") }
+on Branch.cars.changed { changes => outside_log.push("branch:{changes.len}") }
+
+test "top-level and sibling on hears changes of scoped sources" {
+  let f1 = Fleet.open(1)
+  scoped_spots = [spot(1, "a")]
+  f1.routes.refresh()
+  wait(2s)
+  check(outside_log.len == 0)
+
+  scoped_spots = [spot(1, "b"), spot(2, "c")]
+  f1.routes.refresh()
+  wait(2s)
+  check(outside_log == ["top:2"])
+
+  // Sibling scope hears only while open.
+  Monitor.open("live")
+  scoped_spots = [spot(1, "d"), spot(2, "c")]
+  f1.routes.refresh()
+  wait(2s)
+  check(outside_log == ["top:2", "mon:live:1", "top:1"] || outside_log == ["top:2", "top:1", "mon:live:1"])
+  Monitor.close()
+
+  // Switching to another Fleet instance starts fresh (first answer isn't a change) and then delivers changes.
+  outside_log = []
+  let f2 = Fleet.open(2)
+  scoped_spots = [spot(1, "x")]
+  f2.routes.refresh()
+  wait(2s)
+  check(outside_log.len == 0)
+  scoped_spots = [spot(1, "y")]
+  f2.routes.refresh()
+  wait(2s)
+  check(outside_log == ["top:1"])
+}
+
+test "top-level on hears scoped parameterized source and nested scope source" {
+  let f1 = Fleet.open(1)
+  scoped_spots = [spot(1, "a")]
+  f1.depot("main").refresh()
+  f1.depot("other").refresh()
+  let br = f1.open_branch("east")
+  br.cars.refresh()
+  wait(2s)
+  check(outside_log.len == 0)
+
+  scoped_spots = [spot(1, "b")]
+  f1.depot("other").refresh()
+  wait(2s)
+  check(outside_log.len == 0)
+
+  f1.depot("main").refresh()
+  br.cars.refresh()
+  wait(2s)
+  check(outside_log.has("main:1") && outside_log.has("branch:1"))
+}
+
+// `keep for` surviving scope close/reopen (with isolation and `forget`).
+
+state token_fetches = 0
+scope Vault(key id: int) {
+  source token: text = fetch_token(id) fresh for 5m keep for 10m
+  source bucket(name: text): text = fetch_bucket(id, name) fresh for 5m keep for 10m
+}
+fn fetch_token(id: int) -> text! {
+  token_fetches += 1
+  return "tok:{id}:{token_fetches}"
+}
+fn fetch_bucket(id: int, name: text) -> text! {
+  token_fetches += 1
+  return "bkt:{id}:{name}:{token_fetches}"
+}
+
+test "keep for survives scope close and reopen with key isolation and forget" {
+  let v1 = Vault.open(1)
+  let t1 = v1.token.get() else fail
+  let b1 = v1.bucket("docs").get() else fail
+  check(t1 == "tok:1:1" && b1 == "bkt:1:docs:2")
+
+  // Switch to another key: isolated, never sees key 1's cached value.
+  let v2 = Vault.open(2)
+  check(v2.token.value == nil)
+  check(v2.bucket("docs").value == nil)
+  let t2 = v2.token.get() else fail
+  check(t2 == "tok:2:3")
+
+  // Reopen key 1 within `fresh for 5m` / `keep for 10m`: preserved and still fresh!
+  Clock.move(2m)
+  let v1_again = Vault.open(1)
+  check(v1_again.token.value == "tok:1:1" && !v1_again.token.is_old)
+  check(v1_again.bucket("docs").value == "bkt:1:docs:2" && !v1_again.bucket("docs").is_old)
+  let t1_cached = v1_again.token.get() else fail
+  check(t1_cached == "tok:1:1" && token_fetches == 3)
+
+  // Past `fresh for 5m` (at 7m), still within `keep for 10m`: value stays, marked old.
+  Vault.close()
+  Clock.move(5m)
+  let v1_stale = Vault.open(1)
+  check(v1_stale.token.value == "tok:1:1" && v1_stale.token.is_old)
+
+  // `Vault.forget(1)` wipes key 1 completely while leaving key 2 intact.
+  Vault.forget(1)
+  let v1_wiped = Vault.open(1)
+  check(v1_wiped.token.value == nil)
+  check(v1_wiped.bucket("docs").value == nil)
+  let v2_still = Vault.open(2)
+  check(v2_still.token.value == "tok:2:3")
+
+  // Past `keep for 10m` (total 12m): expired and discarded on reopen.
+  Vault.close()
+  Clock.move(5m)
+  let v2_expired = Vault.open(2)
+  check(v2_expired.token.value == nil)
+}

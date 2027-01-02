@@ -375,9 +375,355 @@ impl<'t> Lower<'t> {
         Some((id, Some(self.fresh(What::Place(kind), ty, from))))
     }
 
+    /// Finds parameterized sources that have a catch-all `answer(source, ..)`.
+    pub(super) fn find_source_answers(&mut self, roots: &[Id]) {
+        let mut found: HashMap<Id, bool> = HashMap::new();
+        let mut scan = |body: &'t Body| {
+            each_expr(Part::Block(&body.block), &mut |value| {
+                let ExprKind::Call(call) = &value.kind else {
+                    return;
+                };
+                if !matches!(call.to, Target::Answer) {
+                    return;
+                }
+                let [Some(of), Some(with), ..] = &*call.inputs else {
+                    return;
+                };
+                let ExprKind::Source { of: id, inputs, .. } = &of.kind else {
+                    return;
+                };
+                if inputs.is_empty() || !inputs.iter().all(Option::is_none) {
+                    return;
+                }
+                let pure = self.answer_is_pure(with);
+                found
+                    .entry(*id)
+                    .and_modify(|it| *it &= pure)
+                    .or_insert(pure);
+            });
+        };
+        for decl in &self.app.decls {
+            match &decl.kind {
+                DeclKind::Fn(f)
+                | DeclKind::View(f)
+                | DeclKind::Screen(f)
+                | DeclKind::Behavior(f) => {
+                    if let Some(body) = &f.body {
+                        scan(body.core(self.app));
+                    }
+                }
+                DeclKind::On(on) => scan(&on.core(self.app).body),
+                _ => {}
+            }
+        }
+        if self.test {
+            for &id in roots {
+                if let DeclKind::Test(body) | DeclKind::Always(body) = &self.app.decls[id].kind {
+                    scan(body.core(self.app));
+                }
+            }
+        }
+        self.source_answers = found;
+    }
+
+    fn answer_is_pure(&self, with: &'t Expr) -> bool {
+        if !matches!(self.ty(&with.ty), Type::Fn(..)) {
+            return true;
+        }
+        let mut pure = true;
+        match &with.kind {
+            ExprKind::Fn(Target::Decl(id)) => {
+                if let DeclKind::Fn(f) = &self.app.decls[*id].kind {
+                    pure = !f.does.changes && !f.does.pauses;
+                } else {
+                    pure = false;
+                }
+            }
+            ExprKind::Small { body, .. } => {
+                fn check_block<'a>(lower: &Lower<'a>, block: &'a Block, pure: &mut bool) {
+                    for stmt in &block.statements {
+                        if matches!(stmt.kind, StmtKind::Set { .. }) {
+                            *pure = false;
+                        }
+                        in_statement(stmt, &mut |part| match part {
+                            Part::Block(b) => check_block(lower, b, pure),
+                            Part::Expr(e) => check_expr(lower, e, pure),
+                        });
+                    }
+                    if let Some(value) = &block.value {
+                        check_expr(lower, value, pure);
+                    }
+                }
+                fn check_expr<'a>(lower: &Lower<'a>, expr: &'a Expr, pure: &mut bool) {
+                    if let ExprKind::Call(call) = &expr.kind {
+                        match &call.to {
+                            Target::Decl(id) => {
+                                if let DeclKind::Fn(f) = &lower.app.decls[*id].kind {
+                                    if f.does.changes || f.does.pauses || lower.is_change(*id) {
+                                        *pure = false;
+                                    }
+                                } else {
+                                    *pure = false;
+                                }
+                            }
+                            _ => *pure = false,
+                        }
+                    }
+                    in_expr(expr, &mut |part| match part {
+                        Part::Block(b) => check_block(lower, b, pure),
+                        Part::Expr(e) => check_expr(lower, e, pure),
+                    });
+                }
+                check_block(self, body, &mut pure);
+            }
+            _ => pure = false,
+        }
+        pure
+    }
+
+    /// The function type of a catch-all answer for a parameterized source: `(inputs..) -> T!`.
+    pub(super) fn source_answer_type(&self, id: Id) -> Type {
+        let parts = self.source_parts(id);
+        let inputs = self.input_types(id, parts.inputs, &[].into());
+        let ty = self.types.stored(parts.ty);
+        let result = Type::OrError(ty.into(), self.types.error);
+        Type::Fn(inputs.into(), result.into())
+    }
+
+    /// Whether the current function may safely execute `SetS` (not drawing, not a first value, not a pure helper).
+    fn can_write_state(&self) -> bool {
+        if self.f.first || self.f.view {
+            return false;
+        }
+        if self.f.test.is_some() {
+            return true;
+        }
+        match &self.app.decls[self.f.code.owner].kind {
+            DeclKind::Test(_) | DeclKind::On(_) | DeclKind::Source { .. } => true,
+            DeclKind::Fn(f) => f.does.changes || f.does.pauses,
+            _ => false,
+        }
+    }
+
+    /// Evaluates and stores a catch-all answer into `scope` (a `many` scope of `id`), unless an exact
+    /// answer (`updated == (false, 1)`) or the current catch-all version is already stored there.
+    fn fill_catch_all(&mut self, id: Id, scope: Slot) {
+        if !self.source_answers.contains_key(&id) {
+            return;
+        }
+        let parent_scope = self.app.decls[id]
+            .scope
+            .and_then(|want| self.around(scope, id, want));
+        let done = self.block();
+        let ver = self.state_in(&Hidden::SourceAnswerVer(id), parent_scope)[0];
+        let zero = self.int(0);
+        let none = self.act(Op::EqI, Raw::Bool, &[ver, zero]);
+        let has_ver = self.block();
+        self.end(End::If {
+            test: none,
+            yes: done,
+            no: has_ver,
+        });
+        self.begin(has_ver);
+
+        let updated = self.state_in(&Hidden::Source(id, Own::Updated), Some(scope));
+        let check_hand = self.block();
+        let apply = self.block();
+        // If updated[0] is true, it was fetched before the catch-all — overwrite with catch-all.
+        self.end(End::If {
+            test: updated[0],
+            yes: apply,
+            no: check_hand,
+        });
+        self.begin(check_hand);
+        // Exact answer (`(false, 1)`) always takes priority over any catch-all.
+        let one = self.int(1);
+        let exact = self.act(Op::EqI, Raw::Bool, &[updated[1], one]);
+        let check_same = self.block();
+        self.end(End::If {
+            test: exact,
+            yes: done,
+            no: check_same,
+        });
+        self.begin(check_same);
+        let two = self.int(2);
+        let want = self.act(Op::AddI, Raw::Int, &[ver, two]);
+        let same_ver = self.act(Op::EqI, Raw::Bool, &[updated[1], want]);
+        self.end(End::If {
+            test: same_ver,
+            yes: done,
+            no: apply,
+        });
+
+        self.begin(apply);
+        let two = self.int(2);
+        let want = self.act(Op::AddI, Raw::Int, &[ver, two]);
+        let fn_ty = self.source_answer_type(id);
+        let answer = self.state_in(&Hidden::SourceAnswer(id), parent_scope);
+        let has_fn = self.block();
+        let closure = self.is_there(&answer, &Type::maybe(fn_ty.clone()), has_fn, done);
+        self.begin(has_fn);
+        let parts = self.source_parts(id);
+        let types = self.input_types(id, parts.inputs, &[].into());
+        let mut args = closure;
+        for (at, ty) in types.iter().enumerate() {
+            args.extend(self.key_in(scope, at, ty));
+        }
+        let ty = self.types.stored(parts.ty);
+        let error = self.types.error;
+        let result = Type::OrError(ty.clone().into(), error);
+        let at = self.types.function(&fn_ty);
+        self.report_type();
+        let given = self.call_value_of(at, args, &result);
+        let (failed, why, value) = self.parts(given, error);
+        let (yes, no, finish) = (self.block(), self.block(), self.block());
+        self.end(End::If {
+            test: failed,
+            yes,
+            no,
+        });
+        self.begin(yes);
+        let empty = self.zeros(&self.value_type(id));
+        self.write_state(&Hidden::Source(id, Own::Value), Some(scope), empty);
+        self.write_error(id, Some(scope), Some(why));
+        self.jump(finish);
+        self.begin(no);
+        let value = self.adapt(value, &ty, &self.value_type(id));
+        self.write_state(&Hidden::Source(id, Own::Value), Some(scope), value);
+        self.write_error(id, Some(scope), None);
+        self.jump(finish);
+        self.begin(finish);
+        let no_bool = self.bool(false);
+        self.write_source(id, Some(scope), Own::Updated, vec![no_bool, want]);
+        self.write_state(&Hidden::Source(id, Own::Old), Some(scope), vec![no_bool]);
+        self.jump(done);
+        self.begin(done);
+    }
+
+    /// Evaluates a pure catch-all answer without writing state, for pure helper functions reading `.value` / `.error`
+    /// before any event has populated `scope`.
+    fn pure_catch_all_field(
+        &mut self,
+        id: Id,
+        scope: Slot,
+        own: Own,
+        stored: Vec<Slot>,
+    ) -> Vec<Slot> {
+        let field_ty = self.types.stored(&self.source_state(id, own).0);
+        let parent_scope = self.app.decls[id]
+            .scope
+            .and_then(|want| self.around(scope, id, want));
+        self.joined(&field_ty, |lower, out, done| {
+            let keep_stored = lower.block();
+            let ver = lower.state_in(&Hidden::SourceAnswerVer(id), parent_scope)[0];
+            let zero = lower.int(0);
+            let none = lower.act(Op::EqI, Raw::Bool, &[ver, zero]);
+            let has_ver = lower.block();
+            lower.end(End::If {
+                test: none,
+                yes: keep_stored,
+                no: has_ver,
+            });
+            lower.begin(has_ver);
+
+            let updated = lower.state_in(&Hidden::Source(id, Own::Updated), Some(scope));
+            let check_hand = lower.block();
+            let eval = lower.block();
+            lower.end(End::If {
+                test: updated[0],
+                yes: eval,
+                no: check_hand,
+            });
+            lower.begin(check_hand);
+            let one = lower.int(1);
+            let exact = lower.act(Op::EqI, Raw::Bool, &[updated[1], one]);
+            let check_same = lower.block();
+            lower.end(End::If {
+                test: exact,
+                yes: keep_stored,
+                no: check_same,
+            });
+            lower.begin(check_same);
+            let two = lower.int(2);
+            let want = lower.act(Op::AddI, Raw::Int, &[ver, two]);
+            let same_ver = lower.act(Op::EqI, Raw::Bool, &[updated[1], want]);
+            lower.end(End::If {
+                test: same_ver,
+                yes: keep_stored,
+                no: eval,
+            });
+
+            lower.begin(eval);
+            match own {
+                Own::Loading | Own::Old | Own::Updated => {
+                    let zeros = lower.zeros(&field_ty);
+                    lower.copy_all(&zeros, out);
+                    lower.jump(done);
+                }
+                Own::Value | Own::Error => {
+                    let fn_ty = lower.source_answer_type(id);
+                    let answer = lower.state_in(&Hidden::SourceAnswer(id), parent_scope);
+                    let has_fn = lower.block();
+                    let closure =
+                        lower.is_there(&answer, &Type::maybe(fn_ty.clone()), has_fn, keep_stored);
+                    lower.begin(has_fn);
+                    let parts = lower.source_parts(id);
+                    let types = lower.input_types(id, parts.inputs, &[].into());
+                    let mut args = closure;
+                    for (at, ty) in types.iter().enumerate() {
+                        args.extend(lower.key_in(scope, at, ty));
+                    }
+                    let ty = lower.types.stored(parts.ty);
+                    let error = lower.types.error;
+                    let result = Type::OrError(ty.clone().into(), error);
+                    let at = lower.types.function(&fn_ty);
+                    lower.report_type();
+                    let given = lower.call_value_of(at, args, &result);
+                    let (failed, why, value) = lower.parts(given, error);
+                    let (yes, no) = (lower.block(), lower.block());
+                    lower.end(End::If {
+                        test: failed,
+                        yes,
+                        no,
+                    });
+                    lower.begin(yes);
+                    let slots = if own == Own::Error {
+                        lower.some(why, &field_ty)
+                    } else {
+                        lower.zeros(&field_ty)
+                    };
+                    lower.copy_all(&slots, out);
+                    lower.jump(done);
+                    lower.begin(no);
+                    let slots = if own == Own::Value {
+                        lower.adapt(value, &ty, &field_ty)
+                    } else {
+                        lower.zeros(&field_ty)
+                    };
+                    lower.copy_all(&slots, out);
+                    lower.jump(done);
+                }
+                _ => {
+                    lower.copy_all(&stored, out);
+                    lower.jump(done);
+                }
+            }
+
+            lower.begin(keep_stored);
+            lower.copy_all(&stored, out);
+            lower.jump(done);
+        })
+    }
+
     /// `courses.value` and the others, by the place of the field in `Source`.
     pub(super) fn source_field(&mut self, value: &'t Expr, field: usize) -> Option<Vec<Slot>> {
         let (id, scope) = self.source_place(value)?;
+        if let Some(place) = scope
+            && self.source_answers.contains_key(&id)
+            && self.can_write_state()
+        {
+            self.fill_catch_all(id, place);
+        }
         if field == 5 {
             let quiet = self.state_readers.contains(&id);
             debug_assert!(quiet, "`seen.rs` missed somebody who reads `.state`");
@@ -401,7 +747,16 @@ impl<'t> Lower<'t> {
         let own = [Own::Value, Own::Loading, Own::Error, Own::Updated, Own::Old]
             .get(field)
             .copied()?;
-        Some(self.state_in(&Hidden::Source(id, own), scope))
+        let stored = self.state_in(&Hidden::Source(id, own), scope);
+        if let Some(place) = scope
+            && !self.can_write_state()
+            && !self.f.first
+            && !self.f.view
+            && self.source_answers.get(&id) == Some(&true)
+        {
+            return Some(self.pure_catch_all_field(id, place, own, stored));
+        }
+        Some(stored)
     }
 
     /// Sets a state of a source, and the quiet copy that `source.state` reads when it is loading or updated.
@@ -458,6 +813,11 @@ impl<'t> Lower<'t> {
         if name == "get" {
             return Some(self.source_get(source, scope));
         }
+        if let Some(place) = scope
+            && self.source_answers.contains_key(&source)
+        {
+            self.fill_catch_all(source, place);
+        }
         let own = if name == "refresh" {
             Own::Loading
         } else {
@@ -478,6 +838,11 @@ impl<'t> Lower<'t> {
     }
 
     fn source_get(&mut self, id: Id, scope: Option<Slot>) -> (Vec<Slot>, Type) {
+        if let Some(place) = scope
+            && self.source_answers.contains_key(&id)
+        {
+            self.fill_catch_all(id, place);
+        }
         let ty = self.types.stored(self.source_parts(id).ty);
         let kept = self.value_type(id);
         let result = Type::OrError(ty.clone().into(), self.types.error);
@@ -505,11 +870,24 @@ impl<'t> Lower<'t> {
             lower.begin(by_hand);
             let zero = lower.int(0);
             let never = lower.act(Op::EqI, Raw::Bool, &[updated[1], zero]);
+            let check_err = lower.block();
             lower.end(End::If {
                 test: never,
                 yes: fetch,
-                no: there,
+                no: check_err,
             });
+            lower.begin(check_err);
+            let err_ty = Type::maybe(Type::named(lower.types.error, &[]));
+            let err = lower.state_in(&Hidden::Source(id, Own::Error), scope);
+            let has_err = lower.block();
+            let why = lower.is_there(&err, &err_ty, has_err, there);
+            lower.begin(has_err);
+            let mut failed = vec![lower.bool(true)];
+            failed.extend(why);
+            failed.extend(lower.zeros(&ty));
+            lower.copy_all(&failed, out);
+            lower.jump(done);
+
             lower.begin(there);
             let value = lower.state_in(&Hidden::Source(id, Own::Value), scope);
             let value = if kept == ty {
@@ -540,15 +918,44 @@ impl<'t> Lower<'t> {
         let [Some(of), Some(with), ..] = &*call.inputs else {
             return self.own_mistake(span, "an answer without a value");
         };
-        if let ExprKind::Source { inputs, .. } = &of.kind
+        if let ExprKind::Source {
+            of: id,
+            scope: given_scope,
+            inputs,
+        } = &of.kind
             && !inputs.is_empty()
             && inputs.iter().all(Option::is_none)
         {
-            return self.cannot(
-                of.span,
-                "One answer for all inputs of a source can't run yet",
-                "say for which inputs, as in `answer(seats(1), ..)`, or give the answer for the function that it calls",
-            );
+            let id = *id;
+            self.source(id);
+            let parent_scope = self.scope_of(id, given_scope.as_deref());
+            let fn_ty = self.source_answer_type(id);
+            let Type::Fn(_, result) = &fn_ty else {
+                unreachable!("a catch-all source answer is always a function");
+            };
+            let ty = self.types.stored(self.source_parts(id).ty);
+            let own = self.ty(&with.ty);
+            let function = if matches!(own, Type::Fn(..)) && !matches!(ty, Type::Fn(..)) {
+                let value = self.expr(with);
+                if own == fn_ty {
+                    value[0]
+                } else {
+                    let wrap = self.function(Key::Wrap(own, fn_ty.clone()));
+                    self.closure(wrap, &fn_ty, value, "wrap".into())
+                }
+            } else {
+                let (func, takes) = self.alone(with, result, vec![]);
+                let slots = self.call_function(func, takes, result);
+                let always = self.function(Key::Always(fn_ty.clone()));
+                self.closure(always, &fn_ty, slots, "always".into())
+            };
+            let kept = self.some(vec![function], &Type::maybe(fn_ty));
+            self.write_state(&Hidden::SourceAnswer(id), parent_scope, kept);
+            let old_ver = self.state_in(&Hidden::SourceAnswerVer(id), parent_scope)[0];
+            let one = self.int(1);
+            let new_ver = self.act(Op::AddI, Raw::Int, &[old_ver, one]);
+            self.write_state(&Hidden::SourceAnswerVer(id), parent_scope, vec![new_ver]);
+            return;
         }
         let Some((id, scope)) = self.source_place(of) else {
             return;
@@ -617,7 +1024,7 @@ impl<'t> Lower<'t> {
         of.filter(|_| self.is_language(id, "changed"))
     }
 
-    /// Every `on` that hears of the changes of this source. It's in the scope of the source, or in one inside of that.
+    /// Every `on` that hears of the changes of this source, in any scope.
     fn listeners(&self, source: Id) -> Vec<Id> {
         let decls = &self.app.decls;
         let hears = |on: &Id| {
@@ -625,23 +1032,12 @@ impl<'t> Lower<'t> {
                 return false;
             };
             let of = self.listens(&it.core(self.app).event).map(|of| &of.kind);
-            let Some(ExprKind::Source {
-                of, scope: None, ..
-            }) = of
-            else {
-                return false;
-            };
-            let mut around = decls[*on].scope;
-            while around != decls[source].scope {
-                let Some(scope) = around else { return false };
-                around = self.types.outer(scope);
-            }
-            *of == source
+            matches!(of, Some(ExprKind::Source { of, .. }) if *of == source)
         };
         (0..decls.len()).filter(hears).collect()
     }
 
-    /// Whether an `on` is about the inputs that this place has. It gets its own scope and that of the source.
+    /// Whether an `on` is about the scope and/or inputs that this place has. It gets its own scope and that of the source.
     pub(super) fn hears(&mut self, id: FuncId, on: Id) {
         let app = self.app;
         let DeclKind::On(it) = &app.decls[on].kind else {
@@ -651,16 +1047,35 @@ impl<'t> Lower<'t> {
         self.start_decl(id, on, &it.body.locals);
         self.gives(&Type::Bool);
         let of = self.listens(&it.event).map(|of| &of.kind);
-        let Some(ExprKind::Source { of, inputs, .. }) = of else {
+        let Some(ExprKind::Source { of, scope, inputs }) = of else {
             unreachable!("a source has it as a listener");
         };
-        let place = self.input(&Type::named(*of, &[]))[0];
         let parts = self.source_parts(*of);
-        let types = self.input_types(*of, parts.inputs, &[].into());
-        let given = self.given(*of, parts.inputs, inputs, &types, &[].into());
-        for (at, (slots, ty)) in given.iter().zip(&types).enumerate() {
-            let own = self.key_in(place, at, ty);
-            self.need_same(ty, slots, &own, false);
+        let place_scope = self
+            .source_scope(*of)
+            .expect("a filtered source has a scope");
+        let place = self.input(&Type::named(place_scope, &[]))[0];
+        if let Some(target_scope) = scope {
+            let want_scope = app.decls[*of]
+                .scope
+                .expect("a scoped source has an enclosing scope");
+            let actual = if parts.inputs.is_empty() {
+                place
+            } else {
+                self.around(place, *of, want_scope)
+                    .expect("a source's place is inside its scope")
+            };
+            let target = self.expr(target_scope);
+            let scope_ty = Type::named(want_scope, &[]);
+            self.need_same(&scope_ty, &target, &[actual], false);
+        }
+        if !parts.inputs.is_empty() {
+            let types = self.input_types(*of, parts.inputs, &[].into());
+            let given = self.given(*of, parts.inputs, inputs, &types, &[].into());
+            for (at, (slots, ty)) in given.iter().zip(&types).enumerate() {
+                let own = self.key_in(place, at, ty);
+                self.need_same(ty, slots, &own, false);
+            }
         }
         self.answer(true);
     }
@@ -684,7 +1099,14 @@ impl<'t> Lower<'t> {
                 open[1]
             })
         });
-        if !self.source_parts(source).inputs.is_empty() {
+        let has_scope_filter = match &self.app.decls[on].kind {
+            DeclKind::On(it) => matches!(
+                self.listens(&it.core(self.app).event).map(|of| &of.kind),
+                Some(ExprKind::Source { scope: Some(_), .. })
+            ),
+            _ => false,
+        };
+        if !self.source_parts(source).inputs.is_empty() || has_scope_filter {
             let hears = self.function(Key::Hears(on));
             let place = own.map(|(_, slot)| slot);
             let from = scope.into_iter().chain(place).collect();
@@ -785,6 +1207,52 @@ impl<'t> Lower<'t> {
         let ty = self.types.stored(parts.ty);
         let error = self.types.error;
         self.gives(&Type::OrError(ty.clone().into(), error));
+        if self.source_answers.contains_key(&decl)
+            && let Some(place) = self.f.code.scope.map(|(_, slot)| slot)
+        {
+            let parent_scope = self.app.decls[decl]
+                .scope
+                .and_then(|want| self.around(place, decl, want));
+            let ver = self.state_in(&Hidden::SourceAnswerVer(decl), parent_scope)[0];
+            let zero = self.int(0);
+            let none = self.act(Op::EqI, Raw::Bool, &[ver, zero]);
+            let normal = self.block();
+            let use_answer = self.block();
+            self.end(End::If {
+                test: none,
+                yes: normal,
+                no: use_answer,
+            });
+            self.begin(use_answer);
+            self.fill_catch_all(decl, place);
+            let err_ty = Type::maybe(Type::named(error, &[]));
+            let err = self.state_in(&Hidden::Source(decl, Own::Error), Some(place));
+            let has_err = self.block();
+            let ok = self.block();
+            let why = self.is_there(&err, &err_ty, has_err, ok);
+            self.begin(has_err);
+            let mut failed = vec![self.bool(true)];
+            failed.extend(why);
+            failed.extend(self.zeros(&ty));
+            self.give(failed);
+            self.begin(ok);
+            let kept = self.value_type(decl);
+            let value = self.state_in(&Hidden::Source(decl, Own::Value), Some(place));
+            let slots = if kept == ty {
+                value
+            } else {
+                let (there, missing) = (self.block(), self.block());
+                let inner = self.is_there(&value, &kept, there, missing);
+                self.begin(missing);
+                self.stop("A value that was there is `nil`");
+                self.begin(there);
+                self.inside(value, &kept, &ty, inner)
+            };
+            let result = self.f.result.clone();
+            let slots = self.adapt(slots, &ty, &result);
+            self.give(slots);
+            self.begin(normal);
+        }
         if let Some(ExprKind::Call(call)) = parts.fetch.block.value.as_ref().map(|it| &it.kind)
             && matches!(call.to, Target::Decl(id) if self.is_language(id, "connected"))
             && let [Some(run)] = &*call.inputs

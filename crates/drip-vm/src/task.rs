@@ -511,10 +511,7 @@ impl Vm {
                 if open.kind != state.kind || std::mem::replace(&mut open.there[slot], true) {
                     continue;
                 }
-                if self.world.versions[version].module.states[place]
-                    .saved
-                    .is_some()
-                    && let Some(values) = engine.saved(scope, state.first)
+                if let Some(values) = engine.saved(scope, state.first)
                     && self.restore(scope, state, values)
                 {
                     continue;

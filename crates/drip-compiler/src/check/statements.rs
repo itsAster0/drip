@@ -2661,7 +2661,10 @@ impl<'a> Checker<'a> {
         // `on drag.end` and `on courses.changed` have no brackets.
         let value = match &tree.kind {
             Tree::Member { of, name } => {
+                let before = self.ctx.listening;
+                self.ctx.listening = name.text == "changed";
                 let of = self.plain(of, None);
+                self.ctx.listening = before;
                 self.probe_member(name.span, &of.ty);
                 self.event_of(of, name, tree.span)
             }

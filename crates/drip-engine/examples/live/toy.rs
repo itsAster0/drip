@@ -305,7 +305,9 @@ impl Toy {
     fn first_values(&mut self, scope: u64, engine: &impl Engine) {
         let kind = self.scopes[&scope].1;
         for first in 0..self.cells.len() as u32 {
-            if self.cells[first as usize].0 == kind
+            let (state_kind, name, _) = self.cells[first as usize];
+            if state_kind == kind
+                && self.modules.values().any(|m| m.saved.contains(&name))
                 && !self.state.contains_key(&(scope, first))
                 && let Some(kept) = engine.saved(scope, first)
             {

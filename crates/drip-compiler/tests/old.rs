@@ -432,3 +432,174 @@ fn a_new_version_fetches_again() {
     assert_eq!(app.see("plain"), "three");
     assert_eq!(app.see("news"), "two");
 }
+
+/// Priority fetching: actively shown and `get()`-waited sources start ahead of background refreshes,
+/// both in engine `look_after` ordering and when queued behind `flow.limited`.
+#[test]
+fn priority_fetching_runs_shown_and_get_before_background() {
+    let text = r#"
+use net
+use flow
+
+source bg: text = load("bg") fresh for 10m
+source shown: text = load("shown") fresh for 10m
+source holder: text = flow.limited("api", 1) { load("holder") }
+source bg_q: text = flow.limited("api", 1) { load("bg_q") }
+source shown_q: text = flow.limited("api", 1) { load("shown_q") }
+source get_q: text = flow.limited("api", 1) { load("get_q") }
+
+fn load(path: text) -> text! {
+  let body = Net.get(path)
+  if body == "" { fail("No signal") }
+  return body
+}
+
+fn trigger_both() {
+  bg.refresh()
+  shown.refresh()
+}
+fn start_holder() { holder.refresh() }
+fn start_bg_q() { bg_q.refresh() }
+fn start_get_q() -> text {
+  let body = get_q.get() else { return "" }
+  return body
+}
+fn see_bg() -> text { bg.value ?? "" }
+fn see_shown() -> text { shown.value ?? "" }
+fn see_shown_q() -> text { shown_q.value ?? "" }
+"#;
+    // 1. In `look_after`: even though `bg` is declared and touched first, `shown` starts first.
+    let mut app = App::new(text, None, BEGIN);
+    app.show("shown");
+    app.answers("shown", "s1");
+    app.call("trigger_both");
+    assert_eq!(app.asked.len(), 2);
+    assert_eq!(app.asked[0].1, "shown");
+    assert_eq!(app.asked[1].1, "bg");
+    app.answers("shown", "s2");
+    app.answers("bg", "b1");
+
+    // 2. Behind `flow.limited("api", 1)`: `bg_q` queues first, then `shown_q` (shown on screen) queues second.
+    // When `holder` finishes, `shown_q` acquires the lane ahead of `bg_q`.
+    let mut app = App::new(text, None, BEGIN);
+    app.call("start_holder");
+    assert_eq!(app.asked.len(), 1);
+    assert_eq!(app.asked[0].1, "holder");
+    app.call("start_bg_q");
+    app.show("shown_q");
+    // Only `holder` is running in the single lane.
+    assert_eq!(app.asked.len(), 1);
+    app.answers("holder", "ok");
+    // `shown_q` must win the freed lane ahead of `bg_q` even though `bg_q` queued first.
+    assert_eq!(app.asked.len(), 1);
+    assert_eq!(app.asked[0].1, "shown_q");
+    app.answers("shown_q", "ok");
+    assert_eq!(app.asked.len(), 1);
+    assert_eq!(app.asked[0].1, "bg_q");
+    app.answers("bg_q", "ok");
+
+    // 3. Behind `flow.limited("api", 1)`: `bg_q` queues first, then `get_q.get()` queues second.
+    // When `holder` finishes, `get_q` acquires the lane ahead of `bg_q`.
+    let mut app = App::new(text, None, BEGIN);
+    app.call("start_holder");
+    app.call("start_bg_q");
+    app.call("start_get_q");
+    assert_eq!(app.asked.len(), 1);
+    app.answers("holder", "ok");
+    assert_eq!(app.asked.len(), 1);
+    assert_eq!(app.asked[0].1, "get_q");
+    app.answers("get_q", "ok");
+    assert_eq!(app.asked.len(), 1);
+    assert_eq!(app.asked[0].1, "bg_q");
+    app.answers("bg_q", "ok");
+}
+
+/// `keep for` in a closed scope survives close/reopen within its window, respects `forget` and `clear_cache`,
+/// and expires on `tick` while closed (including removing saved answers from disk).
+#[test]
+fn keep_for_survives_close_and_expires_in_closed_scope() {
+    let text = r#"
+use net
+
+scope Account(key id: text) {
+  source mem: text = load("mem:{id}") keep for 10m
+  saved source disk: text = load("disk:{id}") keep for 10m
+}
+
+fn load(path: text) -> text! {
+  let body = Net.get(path)
+  if body == "" { fail("No signal") }
+  return body
+}
+
+fn open_ann() { Account.open("ann") }
+fn open_bob() { Account.open("bob") }
+fn close_acc() { Account.close() }
+fn forget_ann() { Account.forget("ann") }
+fn fetch_ann() {
+  let a = Account.open("ann")
+  a.mem.refresh()
+  a.disk.refresh()
+}
+fn see_mem() -> text {
+  if let a = Account.current { return a.mem.value ?? "" }
+  return ""
+}
+fn see_disk() -> text {
+  if let a = Account.current { return a.disk.value ?? "" }
+  return ""
+}
+"#;
+    let folder = Folder::new("closed-keep-for");
+    let mut app = App::new(text, Some(folder.open()), BEGIN);
+    app.call("fetch_ann");
+    app.answers("mem:ann", "SECRET-MEM");
+    app.answers("disk:ann", "SECRET-DISK");
+    assert_eq!(app.see("mem"), "SECRET-MEM");
+    assert_eq!(app.see("disk"), "SECRET-DISK");
+
+    // Close ann (by switching to bob): bob never sees ann's values.
+    app.call("open_bob");
+    assert_eq!(app.see("mem"), "");
+    assert_eq!(app.see("disk"), "");
+
+    // Reopen ann at +4m (within keep for 10m): both mem and disk values survive!
+    app.moves(4 * MINUTE);
+    app.call("open_ann");
+    assert_eq!(app.see("mem"), "SECRET-MEM");
+    assert_eq!(app.see("disk"), "SECRET-DISK");
+
+    // Close ann, advance past 10m while ann stays closed: tick expires both mem and disk!
+    app.call("close_acc");
+    app.moves(7 * MINUTE);
+    drop(app);
+
+    let reopened = folder.open();
+    assert!(
+        !reopened
+            .under(b"")
+            .any(|(_, v)| { v.windows(b"SECRET-DISK".len()).any(|w| w == b"SECRET-DISK") }),
+        "expired keep for in a closed scope must be removed from saved on tick"
+    );
+    drop(reopened);
+
+    // Also verify `clear_cache` and `forget` wipe in-memory stashed `keep for` entries.
+    let mut app = App::new(text, None, BEGIN);
+    app.call("fetch_ann");
+    app.answers("mem:ann", "MEM-1");
+    app.answers("disk:ann", "DISK-1");
+    app.call("close_acc");
+    app.does(|live, _| live.clear_cache());
+    app.call("open_ann");
+    assert_eq!(app.see("mem"), "");
+    assert_eq!(app.see("disk"), "");
+
+    app.call("fetch_ann");
+    app.answers("mem:ann", "MEM-2");
+    app.answers("disk:ann", "DISK-2");
+    app.call("close_acc");
+    app.call("forget_ann");
+    app.call("open_ann");
+    assert_eq!(app.see("mem"), "");
+    assert_eq!(app.see("disk"), "");
+}
