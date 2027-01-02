@@ -4,8 +4,6 @@ use drip_release::when;
 use drip_server_core::{Channel, Query, State, View};
 use drip_server_core::{Hours, Shares, shown_span};
 
-pub(crate) const REMIND: u64 = 30 * 86_400;
-
 /// `release 4, version 1.3`
 pub(crate) fn named(state: &State, number: u64) -> String {
     state.slips.get(&number).map_or_else(
@@ -131,7 +129,7 @@ pub(crate) fn behind_warning(
     channel: &Channel,
     now: u64,
 ) -> Option<String> {
-    let days = channel.behind_days(now, Some(REMIND))?;
+    let days = channel.behind_days(now)?;
     let end = if days == 1 { "" } else { "s" };
     let on = match channel.at() {
         0 => "no release".into(),
