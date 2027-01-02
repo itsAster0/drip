@@ -19,6 +19,8 @@ display limit 15%
 settings http { connect: 15s  wait: 30s  answer: 8 MB }
 settings pictures { each: 20 MB  room: 64 MB }
 settings lines { quiet: 60s  event: 1 MB }
+settings sockets { quiet: 2m  deflate: true }
+settings downloads { tries: 20  foreground: false }
 settings counts { phones: .Month  ask: false }
 settings switches { every: 6h }
 settings updates { after: 3s  every: 30m  on_leave: false  ready_wait: 15s }

@@ -66,5 +66,6 @@ test "chat receives messages and resumes after a drop" {
 | `sockets` | Both sides speak on one `wss://` connection: subscribe, resume, exchange frames | Chat rooms, live editing together, turn-based games |
 
 - Both `lines` and `sockets` run inside `connected`, close in the background, and reconnect with random backoff (1–2s up to 2.5–5m).
-- Change timeouts and header or message limits in `app.drip` (`settings sockets { quiet: 2m  grace: 5s }`) or per call on `Sockets.open`.
+- Change timeouts, compression (`deflate: true` by default) and header or message limits in `app.drip` (`settings sockets { quiet: 2m  grace: 5s  deflate: false }`) or per call on `Sockets.open`.
+- For binary protocols, use `Sockets.send_binary(socket, base64)` and `Sockets.next_event(socket)` (returning `sockets.Event.Message` and `sockets.Event.Binary`).
 - User taps cannot hold a `Socket`; for writes from a button that must survive offline, use `Http.post` or `outbox` and stream updates back over the socket.

@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- Keeps active downloads in a foreground service on phones that kill background jobs. -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+  <application>
+    <service android:name="plugin.downloads_android.LoadsForegroundService" android:exported="false"
+        android:foregroundServiceType="dataSync" />
+  </application>
+</manifest>

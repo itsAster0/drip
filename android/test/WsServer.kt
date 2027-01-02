@@ -22,6 +22,8 @@ import java.security.spec.ECGenParameterSpec
 import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.Deflater
+import java.util.zip.Inflater
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
@@ -217,7 +219,43 @@ internal class WsServer(private val handler: (WsRequest) -> Unit) : AutoCloseabl
             sendServerFrame(out, 0x8, payload)
         }
 
-        data class ClientFrame(val fin: Boolean, val opcode: Int, val masked: Boolean, val payload: ByteArray)
+        data class ClientFrame(val fin: Boolean, val opcode: Int, val masked: Boolean, val payload: ByteArray, val rsv: Int = 0)
+
+        fun deflatePayload(payload: ByteArray, deflater: Deflater? = null): ByteArray {
+            val own = deflater == null
+            val d = deflater ?: Deflater(Deflater.DEFAULT_COMPRESSION, true)
+            try {
+                d.setInput(payload)
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                while (true) {
+                    val n = d.deflate(buf, 0, buf.size, Deflater.SYNC_FLUSH)
+                    if (n > 0) out.write(buf, 0, n)
+                    if (n == 0 || (n < buf.size && d.needsInput())) break
+                }
+                val raw = out.toByteArray()
+                return raw.copyOf(raw.size - 4)
+            } finally {
+                if (own) d.end()
+            }
+        }
+
+        fun inflatePayload(payload: ByteArray): ByteArray {
+            val inf = Inflater(true)
+            try {
+                val withTail = payload + byteArrayOf(0x00, 0x00, 0xFF.toByte(), 0xFF.toByte())
+                inf.setInput(withTail)
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                while (!inf.needsInput() && !inf.finished()) {
+                    val n = inf.inflate(buf)
+                    if (n > 0) out.write(buf, 0, n) else break
+                }
+                return out.toByteArray()
+            } finally {
+                inf.end()
+            }
+        }
 
         fun readClientFrame(input: InputStream): ClientFrame? {
             val b0 = input.read()
@@ -225,6 +263,7 @@ internal class WsServer(private val handler: (WsRequest) -> Unit) : AutoCloseabl
             val b1 = input.read()
             if (b1 < 0) throw EOFException()
             val fin = (b0 and 0x80) != 0
+            val rsv = (b0 and 0x70) ushr 4
             val opcode = b0 and 0x0F
             val masked = (b1 and 0x80) != 0
             val len7 = b1 and 0x7F
@@ -250,7 +289,7 @@ internal class WsServer(private val handler: (WsRequest) -> Unit) : AutoCloseabl
             if (mask != null) {
                 for (i in payload.indices) payload[i] = (payload[i].toInt() xor mask[i and 3].toInt()).toByte()
             }
-            return ClientFrame(fin, opcode, masked, payload)
+            return ClientFrame(fin, opcode, masked, payload, rsv)
         }
 
         private fun readFully(input: InputStream, n: Int): ByteArray {

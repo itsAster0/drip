@@ -17,6 +17,7 @@ import java.nio.channels.SelectionKey
 import java.nio.channels.Selector
 import java.nio.channels.SocketChannel
 import java.util.ArrayDeque
+import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
@@ -25,6 +26,7 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLEngine
 import javax.net.ssl.SSLEngineResult
 import javax.net.ssl.SSLException
+import plugin.sockets.Event
 import plugin.sockets.Socket
 import plugin.sockets.Sockets
 
@@ -62,6 +64,7 @@ class SocketsAnswer internal constructor(
         grace: Long,
         handshake: Long,
         proxy: Long,
+        deflate: Boolean,
     ) {
         val target = parseWssUrl(url) ?: return call.fail(Error.Denied)
         if (!headers.all { (k, v) -> isValidHeader(k, v) }) {
@@ -81,6 +84,7 @@ class SocketsAnswer internal constructor(
             grace = grace.coerceAtLeast(0L),
             handshakeBytes = handshake.coerceIn(1L, 1024L * 1024).toInt(),
             proxyBytes = proxy.coerceIn(1L, 1024L * 1024).toInt(),
+            deflate = deflate,
             openCall = call,
             onDone = { all.remove(call.number) },
         )
@@ -97,10 +101,21 @@ class SocketsAnswer internal constructor(
         conn.send(call, text)
     }
 
+    override fun send_binary(call: Tries<Unit>, socket: Socket, base64: String) {
+        val conn = all[socket.number] ?: return call.fail(Error.Offline)
+        conn.sendBinary(call, base64)
+    }
+
     override fun next(call: Tries<List<String>>, socket: Socket) {
         val conn = all[socket.number] ?: return call.fail(Error.Offline)
         call.onCancel { conn.forgetNext(call) }
         conn.next(call)
+    }
+
+    override fun next_event(call: Tries<List<Event>>, socket: Socket) {
+        val conn = all[socket.number] ?: return call.fail(Error.Offline)
+        call.onCancel { conn.forgetNextEvent(call) }
+        conn.nextEvent(call)
     }
 
     override fun close(call: Tries<Unit>, socket: Socket, code: Long, reason: String) {
@@ -156,6 +171,21 @@ private class Outbound(
     var started = false
 }
 
+private sealed interface InboxItem {
+    val charge: Int
+    data class Text(val text: String, val utf8Bytes: Int) : InboxItem {
+        override val charge: Int get() = utf8Bytes + EACH_OVERHEAD
+    }
+    data class Binary(val bytes: ByteArray) : InboxItem {
+        override val charge: Int get() = bytes.size + EACH_OVERHEAD
+    }
+
+    fun toEvent(): Event = when (this) {
+        is Text -> Event.Message(text)
+        is Binary -> Event.Binary(Base64.getEncoder().encodeToString(bytes))
+    }
+}
+
 /**
  * Single-threaded non-blocking WebSocket connection on `SocketChannel` + `Selector` + `SSLEngine`.
  * Runs one dedicated daemon thread (`"websocket"`) that exits as soon as the connection ends.
@@ -173,13 +203,15 @@ private class Connection(
     private val grace: Long,
     private val handshakeBytes: Int,
     private val proxyBytes: Int,
+    private val deflate: Boolean,
     private val openCall: Tries<Unit>,
     private val onDone: () -> Unit,
 ) {
     private val lock = Object()
-    private val inbox = ArrayList<String>()
+    private val inbox = ArrayList<InboxItem>()
     private var inboxBytes = 0
     private var nextCall: Tries<List<String>>? = null
+    private var nextEventCall: Tries<List<Event>>? = null
     private var over: Error? = null
 
     private val controlOut = ArrayDeque<Outbound>()
@@ -193,7 +225,10 @@ private class Connection(
     private var opened = false
     @Volatile
     private var cancelled = false
+    @Volatile
+    private var deflateActive: DeflateConfig? = null
     private var scriptClosed = false
+    private var binaryRejected = false
     /** Only for the thread of the connection. */
     private var answered = false
 
@@ -222,38 +257,114 @@ private class Connection(
             if (over == null) over = Error.Offline
             nextCall?.fail(over!!)
             nextCall = null
+            nextEventCall?.fail(over!!)
+            nextEventCall = null
             failPendingSends(Error.Offline)
             completeCloseCalls()
         }
         selectorRef?.wakeup()
     }
 
-    fun next(call: Tries<List<String>>) = synchronized(lock) {
-        val why = over
-        when {
-            inbox.isNotEmpty() -> {
-                val batch = ArrayList(inbox)
-                inbox.clear()
-                inboxBytes = 0
-                call.done(batch)
-                selectorRef?.wakeup()
+    fun next(call: Tries<List<String>>) {
+        var wakeup = false
+        synchronized(lock) {
+            val why = over
+            when {
+                inbox.isNotEmpty() -> {
+                    val firstBinary = inbox.indexOfFirst { it is InboxItem.Binary }
+                    if (firstBinary == 0) {
+                        val err = Error.Failed("The server sent binary data")
+                        rejectBinaryLocked(err)
+                        call.fail(err)
+                        wakeup = true
+                    } else if (firstBinary > 0) {
+                        val batch = ArrayList<String>(firstBinary)
+                        for (i in 0 until firstBinary) {
+                            val item = inbox[i] as InboxItem.Text
+                            batch += item.text
+                            inboxBytes -= item.charge
+                        }
+                        inbox.subList(0, firstBinary).clear()
+                        call.done(batch)
+                        wakeup = true
+                    } else {
+                        val batch = ArrayList<String>(inbox.size)
+                        for (item in inbox) batch += (item as InboxItem.Text).text
+                        inbox.clear()
+                        inboxBytes = 0
+                        call.done(batch)
+                        wakeup = true
+                    }
+                }
+                why != null -> call.fail(why)
+                nextCall != null || nextEventCall != null -> call.fail(Error.Failed("Two wait for the messages of one connection"))
+                else -> nextCall = call
             }
-            why != null -> call.fail(why)
-            nextCall != null -> call.fail(Error.Failed("Two wait for the messages of one connection"))
-            else -> nextCall = call
         }
+        if (wakeup) selectorRef?.wakeup()
+    }
+
+    fun nextEvent(call: Tries<List<Event>>) {
+        var wakeup = false
+        synchronized(lock) {
+            val why = over
+            when {
+                inbox.isNotEmpty() -> {
+                    val batch = inbox.map { it.toEvent() }
+                    inbox.clear()
+                    inboxBytes = 0
+                    call.done(batch)
+                    wakeup = true
+                }
+                why != null -> call.fail(why)
+                nextCall != null || nextEventCall != null -> call.fail(Error.Failed("Two wait for the messages of one connection"))
+                else -> nextEventCall = call
+            }
+        }
+        if (wakeup) selectorRef?.wakeup()
+    }
+
+    private fun rejectBinaryLocked(err: Error) {
+        inbox.clear()
+        inboxBytes = 0
+        if (over == null) over = err
+        if (!binaryRejected) {
+            binaryRejected = true
+            if (!scriptClosed) {
+                FrameEncoder.encodeClose(1003, "")?.let { // fixed: RFC 6455 Unsupported Data close code
+                    controlOut.addLast(Outbound(it, null, isClose = true))
+                }
+            }
+        }
+        failPendingSends(err)
     }
 
     fun forgetNext(call: Tries<List<String>>) = synchronized(lock) {
         if (nextCall === call) nextCall = null
     }
 
+    fun forgetNextEvent(call: Tries<List<Event>>) = synchronized(lock) {
+        if (nextEventCall === call) nextEventCall = null
+    }
+
     fun send(call: Tries<Unit>, text: String) {
-        val frame = FrameEncoder.encodeText(text, maxMessage)
+        val frame = FrameEncoder.encodeText(text, maxMessage, compress = deflateActive != null)
             ?: return call.fail(Error.Failed("The message is too long"))
+        enqueueData(call, frame)
+    }
+
+    fun sendBinary(call: Tries<Unit>, base64: String) {
+        val (bytes, err) = decodeBase64Strict(base64, maxMessage)
+        if (err != null) return call.fail(err)
+        val frame = FrameEncoder.encodeBinary(bytes!!, maxMessage, compress = deflateActive != null)
+            ?: return call.fail(Error.Failed("The message is too long"))
+        enqueueData(call, frame)
+    }
+
+    private fun enqueueData(call: Tries<Unit>, frame: ByteArray) {
         var item: Outbound? = null
         synchronized(lock) {
-            if (cancelled || scriptClosed || over != null) {
+            if (cancelled || scriptClosed || binaryRejected || over != null) {
                 call.fail(Error.Failed("The connection is closed"))
                 return
             }
@@ -314,6 +425,8 @@ private class Connection(
         if (inbox.isEmpty()) {
             nextCall?.fail(over!!)
             nextCall = null
+            nextEventCall?.fail(over!!)
+            nextEventCall = null
         }
         failPendingSends(over!!)
         completeCloseCalls()
@@ -509,6 +622,9 @@ private class Connection(
         sb.append("Connection: Upgrade\r\n")
         sb.append("Sec-WebSocket-Key: ").append(wsKey).append("\r\n")
         sb.append("Sec-WebSocket-Version: 13\r\n")
+        if (deflate) {
+            sb.append("Sec-WebSocket-Extensions: permessage-deflate; client_no_context_takeover\r\n")
+        }
         Cookies(cookies).of(URL("https", target.host, target.target))?.let {
             sb.append("Cookie: ").append(it).append("\r\n")
         }
@@ -578,9 +694,11 @@ private class Connection(
             throw Broken(Error.Failed("The server broke the web socket rules"))
         }
         val extensions = parsed["sec-websocket-extensions"]?.filter { it.isNotEmpty() }.orEmpty()
-        if (extensions.isNotEmpty()) {
+        val (extOk, negotiatedDeflate) = parseDeflateResponse(extensions, offered = deflate)
+        if (!extOk) {
             throw Broken(Error.Failed("The server broke the web socket rules"))
         }
+        deflateActive = negotiatedDeflate
         val offeredProtocols = headers.entries
             .firstOrNull { it.key.equals("sec-websocket-protocol", ignoreCase = true) }
             ?.value?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
@@ -594,242 +712,291 @@ private class Connection(
     }
 
     private fun eventLoop(io: TlsIo) {
-        val decoder = FrameDecoder(maxMessage)
-        var lastActivity = nowMs()
-        var nextPingAt = if (pingMs > 0L) lastActivity + pingMs else Long.MAX_VALUE
-        var closeSent = false
-        var closeDeadline = Long.MAX_VALUE
-        var peerClosed = false
-        var endReason: Error? = null
-        var wasPaused = false
+        FrameDecoder(maxMessage, deflateActive).use { decoder ->
+            var lastActivity = nowMs()
+            var nextPingAt = if (pingMs > 0L) lastActivity + pingMs else Long.MAX_VALUE
+            var closeSent = false
+            var closeDeadline = Long.MAX_VALUE
+            var peerClosed = false
+            var endReason: Error? = null
+            var wasPaused = false
 
-        fun shouldPauseRead(): Boolean = synchronized(lock) {
-            !closeSent && inbox.isNotEmpty() && inboxBytes >= maxMessage
-        }
+            fun shouldPauseRead(): Boolean = synchronized(lock) {
+                !closeSent && !binaryRejected && inbox.isNotEmpty() && inboxBytes >= maxMessage
+            }
 
-        fun enqueueControl(bytes: ByteArray, isClose: Boolean = false) = synchronized(lock) {
-            controlOut.addLast(Outbound(bytes, null, isClose))
-        }
+            fun enqueueControl(bytes: ByteArray, isClose: Boolean = false) = synchronized(lock) {
+                controlOut.addLast(Outbound(bytes, null, isClose))
+            }
 
-        fun handleEvent(ev: FrameEvent) {
-            lastActivity = nowMs()
-            when (ev) {
-                is FrameEvent.Text -> synchronized(lock) {
-                    // Nobody reads any more, and nothing would hold the server back.
-                    if (scriptClosed) return@synchronized
-                    inbox += ev.text
-                    inboxBytes += ev.utf8Bytes + EACH_OVERHEAD
-                    nextCall?.let { waiting ->
-                        nextCall = null
-                        val batch = ArrayList(inbox)
-                        inbox.clear()
-                        inboxBytes = 0
-                        waiting.done(batch)
+            fun handleEvent(ev: FrameEvent) {
+                lastActivity = nowMs()
+                when (ev) {
+                    is FrameEvent.Text -> synchronized(lock) {
+                        // Nobody reads any more, and nothing would hold the server back.
+                        if (scriptClosed || binaryRejected) return@synchronized
+                        val item = InboxItem.Text(ev.text, ev.utf8Bytes)
+                        inbox += item
+                        inboxBytes += item.charge
+                        nextEventCall?.let { waiting ->
+                            nextEventCall = null
+                            val batch = inbox.map { it.toEvent() }
+                            inbox.clear()
+                            inboxBytes = 0
+                            waiting.done(batch)
+                            return@synchronized
+                        }
+                        nextCall?.let { waiting ->
+                            nextCall = null
+                            val batch = inbox.map { (it as InboxItem.Text).text }
+                            inbox.clear()
+                            inboxBytes = 0
+                            waiting.done(batch)
+                        }
                     }
-                }
-                is FrameEvent.Ping -> {
-                    if (!closeSent) {
-                        val pong = Outbound(FrameEncoder.encodeControl(OP_PONG, ev.payload), null, isPong = true)
-                        // Only the newest needs an answer, so a flood of them can't fill memory.
+                    is FrameEvent.Binary -> {
+                        var closeNow = false
                         synchronized(lock) {
-                            controlOut.removeAll { it.isPong }
-                            controlOut.addLast(pong)
+                            if (scriptClosed || binaryRejected) return@synchronized
+                            if (nextCall != null) {
+                                val waiting = nextCall!!
+                                nextCall = null
+                                val err = Error.Failed("The server sent binary data")
+                                rejectBinaryLocked(err)
+                                waiting.fail(err)
+                                closeNow = true
+                            } else {
+                                val item = InboxItem.Binary(ev.bytes)
+                                inbox += item
+                                inboxBytes += item.charge
+                                nextEventCall?.let { waiting ->
+                                    nextEventCall = null
+                                    val batch = inbox.map { it.toEvent() }
+                                    inbox.clear()
+                                    inboxBytes = 0
+                                    waiting.done(batch)
+                                }
+                            }
+                        }
+                        if (closeNow) {
+                            peerClosed = true
+                            closeSent = true
+                            if (closeDeadline == Long.MAX_VALUE) closeDeadline = nowMs() + grace
+                            if (endReason == null) endReason = Error.Failed("The server sent binary data")
+                        }
+                    }
+                    is FrameEvent.Ping -> {
+                        if (!closeSent) {
+                            val pong = Outbound(FrameEncoder.encodeControl(OP_PONG, ev.payload), null, isPong = true)
+                            // Only the newest needs an answer, so a flood of them can't fill memory.
+                            synchronized(lock) {
+                                controlOut.removeAll { it.isPong }
+                                controlOut.addLast(pong)
+                            }
+                        }
+                    }
+                    is FrameEvent.Pong -> Unit
+                    is FrameEvent.Close -> {
+                        peerClosed = true
+                        if (!closeSent) {
+                            val replyCode = ev.code?.takeIf(::isValidSendCloseCode) ?: 1000
+                            FrameEncoder.encodeClose(replyCode, "")?.let { enqueueControl(it, isClose = true) }
+                            closeSent = true
+                            closeDeadline = nowMs() + grace
+                        }
+                        if (endReason == null) {
+                            endReason = if (scriptClosed) Error.Offline
+                            else Error.Failed("The server closed the connection (${ev.code ?: 1005})") // fixed: WebSocket close codes
+                        }
+                    }
+                    is FrameEvent.ProtocolError -> {
+                        peerClosed = true
+                        if (!closeSent) {
+                            FrameEncoder.encodeClose(ev.closeCode, "")?.let { enqueueControl(it, isClose = true) }
+                            closeSent = true
+                            closeDeadline = nowMs() + grace
+                        }
+                        if (endReason == null) endReason = ev.why
+                    }
+                }
+            }
+
+            fun drainAppIn(): Boolean {
+                if (io.appIn.position() == 0) return true
+                io.appIn.flip()
+                val scratch = ByteArray(minOf(io.appIn.remaining(), 8192)) // fixed: initial buffer capacity
+                while (io.appIn.hasRemaining() && !peerClosed && !shouldPauseRead()) {
+                    val n = minOf(io.appIn.remaining(), scratch.size)
+                    io.appIn.get(scratch, 0, n)
+                    if (!decoder.feed(scratch, 0, n, ::handleEvent)) {
+                        io.appIn.compact()
+                        return false
+                    }
+                }
+                io.appIn.compact()
+                return !peerClosed
+            }
+
+            fun pickNextOutbound(): Outbound? = synchronized(lock) {
+                if (activeOut != null) return@synchronized activeOut
+                if (controlOut.isNotEmpty()) {
+                    activeOut = controlOut.removeFirst()
+                    if (activeOut!!.isClose) {
+                        closeSent = true
+                        if (closeDeadline == Long.MAX_VALUE) closeDeadline = nowMs() + grace
+                    }
+                    return@synchronized activeOut
+                }
+                if (!closeSent && !binaryRejected && dataOut.isNotEmpty()) {
+                    val next = dataOut.removeFirst()
+                    next.started = true
+                    activeOut = next
+                    return@synchronized activeOut
+                }
+                null
+            }
+
+            fun pumpOutbound() {
+                while (true) {
+                    io.flushNetOut()
+                    if (io.netOut.position() > 0) return
+                    val cur = activeOut
+                    if (cur != null && cur.offset >= cur.bytes.size) {
+                        synchronized(lock) {
+                            activeOut = null
+                            if (cur.call != null) {
+                                dataOutBytes -= cur.bytes.size
+                                cur.call.done(Unit)
+                            }
+                        }
+                    }
+                    val next = pickNextOutbound() ?: return
+                    val src = ByteBuffer.wrap(next.bytes, next.offset, next.bytes.size - next.offset)
+                    io.wrapStep(src)
+                    next.offset = src.position()
+                    io.flushNetOut()
+                    if (io.netOut.position() > 0) return
+                    if (next.offset >= next.bytes.size) {
+                        synchronized(lock) {
+                            activeOut = null
+                            if (next.call != null) {
+                                dataOutBytes -= next.bytes.size
+                                next.call.done(Unit)
+                            }
                         }
                     }
                 }
-                is FrameEvent.Pong -> Unit
-                is FrameEvent.Close -> {
-                    peerClosed = true
-                    if (!closeSent) {
-                        val replyCode = ev.code?.takeIf(::isValidSendCloseCode) ?: 1000
-                        FrameEncoder.encodeClose(replyCode, "")?.let { enqueueControl(it, isClose = true) }
-                        closeSent = true
-                        closeDeadline = nowMs() + grace
-                    }
-                    if (endReason == null) {
-                        endReason = if (scriptClosed) Error.Offline
-                        else Error.Failed("The server closed the connection (${ev.code ?: 1005})") // fixed: WebSocket close codes
-                    }
-                }
-                is FrameEvent.ProtocolError -> {
-                    peerClosed = true
-                    if (!closeSent) {
-                        FrameEncoder.encodeClose(ev.closeCode, "")?.let { enqueueControl(it, isClose = true) }
-                        closeSent = true
-                        closeDeadline = nowMs() + grace
-                    }
-                    if (endReason == null) endReason = ev.why
-                }
             }
-        }
 
-        fun drainAppIn(): Boolean {
-            if (io.appIn.position() == 0) return true
-            io.appIn.flip()
-            val scratch = ByteArray(minOf(io.appIn.remaining(), 8192)) // fixed: initial buffer capacity
-            while (io.appIn.hasRemaining() && !peerClosed && !shouldPauseRead()) {
-                val n = minOf(io.appIn.remaining(), scratch.size)
-                io.appIn.get(scratch, 0, n)
-                if (!decoder.feed(scratch, 0, n, ::handleEvent)) {
-                    io.appIn.compact()
-                    return false
-                }
-            }
-            io.appIn.compact()
-            return !peerClosed
-        }
+            // First drain any WebSocket bytes pipelined right after HTTP 101.
+            drainAppIn()
 
-        fun pickNextOutbound(): Outbound? = synchronized(lock) {
-            if (activeOut != null) return@synchronized activeOut
-            if (controlOut.isNotEmpty()) {
-                activeOut = controlOut.removeFirst()
-                if (activeOut!!.isClose) {
-                    closeSent = true
-                    if (closeDeadline == Long.MAX_VALUE) closeDeadline = nowMs() + grace
-                }
-                return@synchronized activeOut
-            }
-            if (!closeSent && dataOut.isNotEmpty()) {
-                val next = dataOut.removeFirst()
-                next.started = true
-                activeOut = next
-                return@synchronized activeOut
-            }
-            null
-        }
-
-        fun pumpOutbound() {
             while (true) {
-                io.flushNetOut()
-                if (io.netOut.position() > 0) return
-                val cur = activeOut
-                if (cur != null && cur.offset >= cur.bytes.size) {
-                    synchronized(lock) {
-                        activeOut = null
-                        if (cur.call != null) {
-                            dataOutBytes -= cur.bytes.size
-                            cur.call.done(Unit)
+                if (cancelled) {
+                    if (!closeSent) {
+                        val code = if (synchronized(lock) { binaryRejected }) 1003 else 1000 // fixed: RFC 6455 close codes
+                        FrameEncoder.encodeClose(code, "")?.let {
+                            runCatching {
+                                io.wrapStep(ByteBuffer.wrap(it))
+                                io.flushNetOut()
+                            }
+                        }
+                    } else if (io.netOut.position() > 0) {
+                        runCatching { io.flushNetOut() }
+                    }
+                    finishAll(Error.Offline)
+                    return
+                }
+
+                if (synchronized(lock) { binaryRejected }) {
+                    peerClosed = true
+                    if (endReason == null) endReason = Error.Failed("The server sent binary data")
+                }
+
+                pumpOutbound()
+
+                if (peerClosed) {
+                    if (io.netOut.position() == 0 && activeOut == null && synchronized(lock) { controlOut.isEmpty() }) {
+                        finishAll(endReason ?: Error.Failed("The connection broke off"))
+                        return
+                    }
+                }
+
+                val paused = shouldPauseRead()
+                if (wasPaused && !paused) {
+                    // Slow reader resumed: reset silence clock and drain any buffered bytes immediately.
+                    lastActivity = nowMs()
+                }
+                wasPaused = paused
+
+                if (!paused && !peerClosed) {
+                    if (io.appIn.position() > 0) {
+                        drainAppIn()
+                        continue
+                    }
+                    if (io.netIn.position() > 0) {
+                        val unwrapped = io.unwrapBuffered()
+                        if (unwrapped < 0) {
+                            finishAll(endReason ?: if (closeSent) Error.Offline else Error.Failed("The connection broke off"))
+                            return
+                        }
+                        if (io.appIn.position() > 0) {
+                            drainAppIn()
+                            continue
                         }
                     }
                 }
-                val next = pickNextOutbound() ?: return
-                val src = ByteBuffer.wrap(next.bytes, next.offset, next.bytes.size - next.offset)
-                io.wrapStep(src)
-                next.offset = src.position()
-                io.flushNetOut()
-                if (io.netOut.position() > 0) return
-                if (next.offset >= next.bytes.size) {
+
+                val now = nowMs()
+                if (closeSent && now >= closeDeadline) {
+                    finishAll(endReason ?: Error.Offline)
+                    return
+                }
+                if (!closeSent && !paused && pingMs > 0L && now >= nextPingAt) {
                     synchronized(lock) {
-                        activeOut = null
-                        if (next.call != null) {
-                            dataOutBytes -= next.bytes.size
-                            next.call.done(Unit)
+                        if (controlOut.none { it.isPing }) {
+                            controlOut.addLast(Outbound(FrameEncoder.encodeControl(OP_PING, ByteArray(0)), null, isPing = true))
                         }
                     }
+                    nextPingAt = now + pingMs
+                    continue
                 }
-            }
-        }
-
-        // First drain any WebSocket bytes pipelined right after HTTP 101.
-        drainAppIn()
-
-        while (true) {
-            if (cancelled) {
-                if (!closeSent) {
-                    FrameEncoder.encodeClose(1000, "")?.let {
+                if (!closeSent && !paused && now - lastActivity >= quietMs) {
+                    FrameEncoder.encodeClose(1001, "")?.let { // fixed: WebSocket close codes
                         runCatching {
                             io.wrapStep(ByteBuffer.wrap(it))
                             io.flushNetOut()
                         }
                     }
-                }
-                finishAll(Error.Offline)
-                return
-            }
-
-            pumpOutbound()
-
-            if (peerClosed) {
-                if (io.netOut.position() == 0 && activeOut == null && synchronized(lock) { controlOut.isEmpty() }) {
-                    finishAll(endReason ?: Error.Failed("The connection broke off"))
+                    finishAll(Error.TimedOut)
                     return
                 }
-            }
 
-            val paused = shouldPauseRead()
-            if (wasPaused && !paused) {
-                // Slow reader resumed: reset silence clock and drain any buffered bytes immediately.
-                lastActivity = nowMs()
-            }
-            wasPaused = paused
-
-            if (!paused && !peerClosed) {
-                if (io.appIn.position() > 0) {
-                    drainAppIn()
-                    continue
+                val hasMoreOut = io.netOut.position() > 0 || synchronized(lock) {
+                    activeOut != null || controlOut.isNotEmpty() || (!closeSent && !binaryRejected && dataOut.isNotEmpty())
                 }
-                if (io.netIn.position() > 0) {
-                    val unwrapped = io.unwrapBuffered()
-                    if (unwrapped < 0) {
+                var ops = 0
+                if (hasMoreOut) ops = ops or SelectionKey.OP_WRITE
+                if (!paused && !peerClosed) ops = ops or SelectionKey.OP_READ
+                io.key.interestOps(ops)
+
+                var nextDeadline = Long.MAX_VALUE
+                if (closeSent) nextDeadline = minOf(nextDeadline, closeDeadline)
+                if (!closeSent && !paused && pingMs > 0L) nextDeadline = minOf(nextDeadline, nextPingAt)
+                if (!closeSent && !paused) nextDeadline = minOf(nextDeadline, lastActivity + quietMs)
+                val waitMs = if (nextDeadline == Long.MAX_VALUE) 0L else maxOf(1L, nextDeadline - nowMs())
+
+                io.selector.select(waitMs)
+                io.selector.selectedKeys().clear()
+
+                if (!paused && !peerClosed && io.key.isValid && io.key.isReadable) {
+                    val read = io.readAndUnwrapOnce()
+                    if (read < 0) {
                         finishAll(endReason ?: if (closeSent) Error.Offline else Error.Failed("The connection broke off"))
                         return
                     }
-                    if (io.appIn.position() > 0) {
-                        drainAppIn()
-                        continue
-                    }
+                    drainAppIn()
                 }
-            }
-
-            val now = nowMs()
-            if (closeSent && now >= closeDeadline) {
-                finishAll(endReason ?: Error.Offline)
-                return
-            }
-            if (!closeSent && !paused && pingMs > 0L && now >= nextPingAt) {
-                synchronized(lock) {
-                    if (controlOut.none { it.isPing }) {
-                        controlOut.addLast(Outbound(FrameEncoder.encodeControl(OP_PING, ByteArray(0)), null, isPing = true))
-                    }
-                }
-                nextPingAt = now + pingMs
-                continue
-            }
-            if (!closeSent && !paused && now - lastActivity >= quietMs) {
-                FrameEncoder.encodeClose(1001, "")?.let { // fixed: WebSocket close codes
-                    runCatching {
-                        io.wrapStep(ByteBuffer.wrap(it))
-                        io.flushNetOut()
-                    }
-                }
-                finishAll(Error.TimedOut)
-                return
-            }
-
-            val hasMoreOut = io.netOut.position() > 0 || synchronized(lock) {
-                activeOut != null || controlOut.isNotEmpty() || (!closeSent && dataOut.isNotEmpty())
-            }
-            var ops = 0
-            if (hasMoreOut) ops = ops or SelectionKey.OP_WRITE
-            if (!paused && !peerClosed) ops = ops or SelectionKey.OP_READ
-            io.key.interestOps(ops)
-
-            var nextDeadline = Long.MAX_VALUE
-            if (closeSent) nextDeadline = minOf(nextDeadline, closeDeadline)
-            if (!closeSent && !paused && pingMs > 0L) nextDeadline = minOf(nextDeadline, nextPingAt)
-            if (!closeSent && !paused) nextDeadline = minOf(nextDeadline, lastActivity + quietMs)
-            val waitMs = if (nextDeadline == Long.MAX_VALUE) 0L else maxOf(1L, nextDeadline - nowMs())
-
-            io.selector.select(waitMs)
-            io.selector.selectedKeys().clear()
-
-            if (!paused && !peerClosed && io.key.isValid && io.key.isReadable) {
-                val read = io.readAndUnwrapOnce()
-                if (read < 0) {
-                    finishAll(endReason ?: if (closeSent) Error.Offline else Error.Failed("The connection broke off"))
-                    return
-                }
-                drainAppIn()
             }
         }
     }

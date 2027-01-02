@@ -58,10 +58,13 @@ import plugin.downloads.Why
 import plugin.downloads_android.DownloadsAnswer
 import plugin.downloads_android.Load
 import plugin.downloads_android.Loads
+import plugin.downloads_android.LoadsForegroundService
+import plugin.downloads_android.MAX_RETRY_AFTER_MS
 import plugin.downloads_android.News
 import plugin.downloads_android.Secrets
 import plugin.downloads_android.fileName
 import plugin.downloads_android.finishedDownload
+import plugin.downloads_android.parseRetryAfterMs
 import plugin.pick.ChosenKind
 import plugin.pick_android.Copy as PickCopy
 import plugin.pick_android.Shelf as PickShelf
@@ -83,11 +86,14 @@ import plugin.http_android.LinesAnswer
 import plugin.http_android.PicturesBase64Answer
 import plugin.http_android.PicturesAnswer
 import plugin.lines.Line
+import plugin.sockets.EventKind as SocketEventKind
 import plugin.sockets.Socket
+import plugin.sockets_android.DeflateConfig
 import plugin.sockets_android.FrameDecoder
 import plugin.sockets_android.FrameEvent
 import plugin.sockets_android.SocketsAnswer
 import plugin.sockets_android.TlsConfig
+import plugin.sockets_android.parseDeflateResponse
 import plugin.stand_in.Vtop
 import plugin.table.Ask
 import plugin.table.Cell
@@ -212,10 +218,10 @@ private class Loading(world: World) {
         path: String, title: String = "A file", to: Place = Place.App, public: Boolean = false, fileName: String? = null,
         headers: Map<String, String> = emptyMap(), secret: Map<String, String> = emptyMap(), cookies: String = "", form: Map<String, String>? = null,
         onMobile: Boolean = true, roaming: Boolean = false, charging: Boolean = false, done: Boolean = false, query: Map<String, String> = emptyMap(), types: List<String> = emptyList(),
-        redirects: Long = 5, tries: Long = 10, retry: Long = 1000, httpEngine: Boolean = false, baseUrl: String = "https://a.example.com",
+        redirects: Long = 5, tries: Long = 10, retry: Long = 1000, httpEngine: Boolean = false, foreground: Boolean = false, baseUrl: String = "https://a.example.com",
     ) = script.ask(Kinds.nil) {
         val url = "$baseUrl$path"
-        val limits = loadLimits.copy(redirects = redirects, tries = tries, retry = retry, http_engine = httpEngine)
+        val limits = loadLimits.copy(redirects = redirects, tries = tries, retry = retry, http_engine = httpEngine, foreground = foreground)
         if (public) {
             downloads.start_public(it, url, path, title, fileName, headers, secret, cookies, form, onMobile, roaming, charging, done, query, types, limits)
         } else {
@@ -448,7 +454,7 @@ private fun World.followsNetworks() {
 // As the settings have them.
 private val limits = PickLimits(bytes = 20L shl 20, reserve = 2L shl 20, cache = 200L shl 20, parallel = 3, timeout = 30_000, photos = 10)
 private val loadLimits = LoadLimits(
-    connect = 15_000, wait = 30_000, redirects = 5, tries = 10, quick = 1, retry = 1000, save = 5000, progress = 1000, notice = 120_000, http_engine = false,
+    connect = 15_000, wait = 30_000, redirects = 5, tries = 10, quick = 1, retry = 1000, save = 5000, progress = 1000, notice = 120_000, http_engine = false, foreground = false,
 )
 
 val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
@@ -3221,6 +3227,154 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 
+    "loads: If-Range with Last-Modified resumes unchanged files and restarts modified ones" to {
+        val it = Loading(this)
+        val old = ByteArray(300_000) { (it * 19 / 5).toByte() }
+        val updated = ByteArray(250_000) { (it * 11 / 3 + 7).toByte() }
+        val mtime1 = "Wed, 21 Oct 2026 07:28:00 GMT"
+        val mtime2 = "Thu, 22 Oct 2026 09:00:00 GMT"
+
+        // 1) Unchanged file without ETag resumes with If-Range: <Last-Modified> and 206.
+        val seenIfRange = CopyOnWriteArrayList<String>()
+        var step = 0
+        it.serve { asked ->
+            step += 1
+            asked.headers["if-range"]?.let { seenIfRange += it }
+            val from = asked.headers["range"]?.takeIf { asked.headers["if-range"] == mtime1 }
+                ?.removePrefix("bytes=")?.substringBefore('-')?.toInt()
+            val hdrs = listOf("Last-Modified: $mtime1", "Content-Type: application/pdf")
+            if (from == null) Reply(200, old, hdrs, cut = step == 1)
+            else Reply(206, old.copyOfRange(from, old.size), hdrs + "Content-Range: bytes $from-${old.size - 1}/${old.size}")
+        }
+        same("", it.start("/lm-resume", retry = 50))
+        same(State.Done, it.ends(this, "/lm-resume"))
+        same(listOf(mtime1), seenIfRange.toList())
+        same(2, it.asked.size)
+        check(it.read("/lm-resume").contentEquals(old)) { "Last-Modified resume corrupted bytes" }
+        // Persisted last_modified survives reload cleanly.
+        val reloaded = Loads::class.java.getDeclaredConstructor(Context::class.java).apply { isAccessible = true }.newInstance(it.context)
+        same(mtime1, reloaded.find("/lm-resume")!!.lastModified)
+        it.loads.remove("/lm-resume")
+
+        // 2) Modified file with Last-Modified: server sees stale If-Range and replies 200 with the new file.
+        step = 0
+        seenIfRange.clear()
+        it.serve { asked ->
+            step += 1
+            asked.headers["if-range"]?.let { seenIfRange += it }
+            if (step == 1) Reply(200, old, listOf("Last-Modified: $mtime1", "Content-Type: application/pdf"), cut = true)
+            else Reply(200, updated, listOf("Last-Modified: $mtime2", "Content-Type: application/pdf"))
+        }
+        same("", it.start("/lm-changed", retry = 50))
+        same(State.Done, it.ends(this, "/lm-changed"))
+        same(listOf(mtime1), seenIfRange.toList())
+        check(it.read("/lm-changed").contentEquals(updated)) { "modified Last-Modified mixed halves" }
+        it.loads.remove("/lm-changed")
+
+        // 3) Misbehaving server sends 206 with mismatched Last-Modified: client discards half and restarts cleanly.
+        step = 0
+        it.serve {
+            step += 1
+            when (step) {
+                1 -> Reply(200, old, listOf("Last-Modified: $mtime1", "Content-Type: application/pdf"), cut = true)
+                2 -> Reply(206, ByteArray(150_000), listOf("Last-Modified: $mtime2", "Content-Range: bytes 150000-299999/300000"))
+                else -> Reply(200, updated, listOf("Last-Modified: $mtime2", "Content-Type: application/pdf"))
+            }
+        }
+        same("", it.start("/lm-liar", retry = 50))
+        same(State.Done, it.ends(this, "/lm-liar"))
+        check(it.read("/lm-liar").contentEquals(updated)) { "mismatched Last-Modified 206 corrupted file" }
+        it.loads.remove("/lm-liar")
+    },
+
+    "loads: Retry-After delays retries and foreground service promotes active downloads" to {
+        // 1) Unit checks on parseRetryAfterMs (delta-seconds, HTTP-dates, clamping, invalid inputs).
+        val base = 1_760_000_000_000L
+        same(0L, parseRetryAfterMs("0", base))
+        same(5_000L, parseRetryAfterMs("5", base))
+        same(MAX_RETRY_AFTER_MS, parseRetryAfterMs("7200", base))
+        same(MAX_RETRY_AFTER_MS, parseRetryAfterMs("9999999999999999999999", base))
+        val fmt = java.text.SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss 'GMT'", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("GMT")
+        }
+        same(30_000L, parseRetryAfterMs(fmt.format(java.util.Date(base + 30_000L)), base))
+        same(MAX_RETRY_AFTER_MS, parseRetryAfterMs(fmt.format(java.util.Date(base + 5 * 3_600_000L)), base))
+        same(0L, parseRetryAfterMs(fmt.format(java.util.Date(base - 10_000L)), base))
+        same(null, parseRetryAfterMs("", base))
+        same(null, parseRetryAfterMs("-5", base))
+        same(null, parseRetryAfterMs("soon", base))
+        same(null, parseRetryAfterMs(null, base))
+
+        val it = Loading(this)
+        // 2) Live 429 with Retry-After delta-seconds (1s) overrides tiny limits.retry (50ms).
+        val times = CopyOnWriteArrayList<Long>()
+        it.serve {
+            times += SystemClock.elapsedRealtime()
+            if (times.size == 1) Reply(429, headers = listOf("Retry-After: 1"))
+            else Reply(200, "ok-429".toByteArray(), listOf("Content-Type: text/plain"))
+        }
+        same("", it.start("/retry-delta", retry = 50))
+        same(State.Done, it.ends(this, "/retry-delta"))
+        check(times.size == 2 && times[1] - times[0] >= 800L) { "Retry-After delta not honored: $times" }
+        same("ok-429", it.read("/retry-delta").decodeToString())
+        it.loads.remove("/retry-delta")
+
+        // 3) Live 503 with Retry-After HTTP-date (~2s in the future) waits before retrying.
+        times.clear()
+        it.serve {
+            times += SystemClock.elapsedRealtime()
+            if (times.size == 1) {
+                val targetDate = fmt.format(java.util.Date(System.currentTimeMillis() + 2_000L))
+                Reply(503, headers = listOf("Retry-After: $targetDate"))
+            } else {
+                Reply(200, "ok-503".toByteArray(), listOf("Content-Type: text/plain"))
+            }
+        }
+        same("", it.start("/retry-date", retry = 50))
+        same(State.Done, it.ends(this, "/retry-date"))
+        check(times.size == 2 && times[1] - times[0] >= 800L) { "Retry-After HTTP-date not honored: $times" }
+        same("ok-503", it.read("/retry-date").decodeToString())
+        it.loads.remove("/retry-date")
+
+        // 4) Hostile 429 Retry-After (24h) is clamped to <= 1h and hands back to JobScheduler with bounded minLatencyMillis.
+        val sawHostile = CountDownLatch(1)
+        it.serve {
+            sawHostile.countDown()
+            Reply(429, headers = listOf("Retry-After: 86400"))
+        }
+        same("", it.start("/retry-huge", retry = 50))
+        check(sawHostile.await(15, TimeUnit.SECONDS)) { "never asked hostile server" }
+        val hugeNum = it.loads.find("/retry-huge")!!.number
+        until("delayed job scheduled", 15) {
+            it.one("/retry-huge")?.state == State.Waiting &&
+                scheduler.allPendingJobs.any { job -> job.id == Loads.FIRST + hugeNum && job.minLatencyMillis > 0L }
+        }
+        val delayedJob = scheduler.allPendingJobs.single { job -> job.id == Loads.FIRST + hugeNum }
+        check(delayedJob.minLatencyMillis in 3_500_000L..MAX_RETRY_AFTER_MS) {
+            "expected clamped minLatencyMillis near 1h, got ${delayedJob.minLatencyMillis}"
+        }
+        it.loads.remove("/retry-huge")
+
+        // 5) Optional foreground service promotion runs when foreground = true and stays off by default.
+        val holdFg = CountDownLatch(1)
+        val startedFg = CountDownLatch(1)
+        it.serve {
+            startedFg.countDown()
+            holdFg.await(10, TimeUnit.SECONDS)
+            Reply(200, "fg-ok".toByteArray(), listOf("Content-Type: text/plain"))
+        }
+        same(false, LoadsForegroundService.isPromoted)
+        same("", it.start("/fg-dl", foreground = true))
+        check(startedFg.await(15, TimeUnit.SECONDS)) { "foreground download did not start" }
+        until("foreground service promoted", 10) { LoadsForegroundService.isPromoted }
+        holdFg.countDown()
+        same(State.Done, it.ends(this, "/fg-dl"))
+        until("foreground service stopped", 10) { !LoadsForegroundService.isPromoted }
+        same("fg-ok", it.read("/fg-dl").decodeToString())
+        it.loads.remove("/fg-dl")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
     "sharing: what another app shares comes once, and strangers are refused" to {
         val folder = File(activity.cacheDir, "received").apply { deleteRecursively() }
         ReceivedShelf.forgetForTest()
@@ -3482,30 +3636,30 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             until("no websocket threads") { wsThreads() == 0 }
 
             // Non-wss and forbidden headers are rejected without touching the server.
-            same("failed 2", script.ask(Kinds.nil) { sockets.open(it, "ws://chat.example.com/room", "", emptyMap(), 5_000, 10_000, 0, 1L shl 20, 2000, 16384, 8192) })
-            same("failed 2", script.ask(Kinds.nil) { sockets.open(it, "https://chat.example.com/room", "", emptyMap(), 5_000, 10_000, 0, 1L shl 20, 2000, 16384, 8192) })
+            same("failed 2", script.ask(Kinds.nil) { sockets.open(it, "ws://chat.example.com/room", "", emptyMap(), 5_000, 10_000, 0, 1L shl 20, 2000, 16384, 8192, true) })
+            same("failed 2", script.ask(Kinds.nil) { sockets.open(it, "https://chat.example.com/room", "", emptyMap(), 5_000, 10_000, 0, 1L shl 20, 2000, 16384, 8192, true) })
             for (bad in listOf("Host" to "b.example.com", "Sec-WebSocket-Key" to "x", "A" to "b\r\nC: d")) {
                 same("failed 4 The connection has a header that can't be sent", script.ask(Kinds.nil) {
-                    sockets.open(it, "wss://chat.example.com/room", "", mapOf(bad), 5_000, 10_000, 0, 1L shl 20, 2000, 16384, 8192)
+                    sockets.open(it, "wss://chat.example.com/room", "", mapOf(bad), 5_000, 10_000, 0, 1L shl 20, 2000, 16384, 8192, true)
                 })
             }
             same(0, server.accepted.get())
 
             // Certificate for another hostname fails during TLS handshake before any HTTP bytes or cookies are sent.
             same("failed 4 The connection to the server isn't safe", script.ask(Kinds.nil) {
-                sockets.open(it, "wss://wrong.example.com/room", "wrong.example.com\t/\tfalse\ttrue\t0\tsecret\t1", emptyMap(), 5_000, 10_000, 0, 1L shl 20, 2000, 16384, 8192)
+                sockets.open(it, "wss://wrong.example.com/room", "wrong.example.com\t/\tfalse\ttrue\t0\tsecret\t1", emptyMap(), 5_000, 10_000, 0, 1L shl 20, 2000, 16384, 8192, true)
             })
             same(0, server.accepted.get(), "wrong hostname must fail before HTTP upgrade")
 
             // Offline server returns Error.Offline (0).
             val offlineSockets = SocketsAnswer(script.app, server.tlsConfig(offline = true))
             same("failed 0", script.ask(Kinds.nil) {
-                offlineSockets.open(it, "wss://chat.example.com/room", "", emptyMap(), 5_000, 10_000, 0, 1L shl 20, 2000, 16384, 8192)
+                offlineSockets.open(it, "wss://chat.example.com/room", "", emptyMap(), 5_000, 10_000, 0, 1L shl 20, 2000, 16384, 8192, true)
             })
 
             // Without a network a name has no address, and that is the same error.
             same("failed 0", script.ask(Kinds.nil) {
-                SocketsAnswer(script.app).open(it, "wss://nowhere.invalid/room", "", emptyMap(), 5_000, 10_000, 0, 1L shl 20, 2000, 16384, 8192)
+                SocketsAnswer(script.app).open(it, "wss://nowhere.invalid/room", "", emptyMap(), 5_000, 10_000, 0, 1L shl 20, 2000, 16384, 8192, true)
             })
 
             // Real connection with matching and non-matching cookies plus custom header.
@@ -3514,7 +3668,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                 "other.example.com\t/\tfalse\ttrue\t0\tforeign\tno",
             ).joinToString("\n")
             val id = script.begin(Kinds.nil, stays = true) {
-                sockets.open(it, "wss://chat.example.com/room?id=7", jar, mapOf("X-Room" to "7"), 5_000, 10_000, 0, 1L shl 20, 2000, 16384, 8192)
+                sockets.open(it, "wss://chat.example.com/room?id=7", jar, mapOf("X-Room" to "7"), 5_000, 10_000, 0, 1L shl 20, 2000, 16384, 8192, true)
             }
             same("", script.next())
             same(1, wsThreads())
@@ -3636,7 +3790,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             val sockets = SocketsAnswer(script.app, server.tlsConfig())
             fun openAndRead(path: String, maxMsg: Long = 4096L): String {
                 val id = script.begin(Kinds.nil, stays = true) {
-                    sockets.open(it, "wss://chat.example.com$path", "", emptyMap(), 5_000, 5_000, 0, maxMsg, 2000, 16384, 8192)
+                    sockets.open(it, "wss://chat.example.com$path", "", emptyMap(), 5_000, 5_000, 0, maxMsg, 2000, 16384, 8192, true)
                 }
                 val opened = script.next()!!
                 if (opened.isNotEmpty()) return opened
@@ -3706,7 +3860,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
 
             // Silence longer than quiet -> Error.TimedOut (1).
             val silentId = script.begin(Kinds.nil, stays = true) {
-                sockets.open(it, "wss://chat.example.com/silent", "", emptyMap(), 5_000, 350, 0, 1L shl 20, 2000, 16384, 8192)
+                sockets.open(it, "wss://chat.example.com/silent", "", emptyMap(), 5_000, 350, 0, 1L shl 20, 2000, 16384, 8192, true)
             }
             same("", script.next())
             same("failed 1", script.ask(Kinds.list(Kinds.text)) { sockets.next(it, Socket(silentId)) })
@@ -3714,7 +3868,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
 
             // Ping keepalive keeps connection alive past quiet (quiet=400ms, ping=120ms).
             val aliveId = script.begin(Kinds.nil, stays = true) {
-                sockets.open(it, "wss://chat.example.com/keepalive", "", emptyMap(), 5_000, 400, 120, 1L shl 20, 2000, 16384, 8192)
+                sockets.open(it, "wss://chat.example.com/keepalive", "", emptyMap(), 5_000, 400, 120, 1L shl 20, 2000, 16384, 8192, true)
             }
             same("", script.next())
             same("[still-here]", script.ask(Kinds.list(Kinds.text)) { sockets.next(it, Socket(aliveId)) })
@@ -3723,7 +3877,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             // Slow reader backpressure: server cannot push all 4.8 MB while unread cap is 256 KB.
             sentBytes.set(0)
             val floodId = script.begin(Kinds.nil, stays = true) {
-                sockets.open(it, "wss://chat.example.com/flood", "", emptyMap(), 5_000, 10_000, 0, 256 * 1024L, 2000, 16384, 8192)
+                sockets.open(it, "wss://chat.example.com/flood", "", emptyMap(), 5_000, 10_000, 0, 256 * 1024L, 2000, 16384, 8192, true)
             }
             same("", script.next())
             SystemClock.sleep(1000)
@@ -3739,7 +3893,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
 
             // Send size limit and outbound .Full backpressure.
             val stallId = script.begin(Kinds.nil, stays = true) {
-                sockets.open(it, "wss://chat.example.com/stall-read", "", emptyMap(), 5_000, 10_000, 0, 8192L, 2000, 16384, 8192)
+                sockets.open(it, "wss://chat.example.com/stall-read", "", emptyMap(), 5_000, 10_000, 0, 8192L, 2000, 16384, 8192, true)
             }
             same("", script.next())
             same("failed 4 The message is too long", script.ask(Kinds.nil) { sockets.send(it, Socket(stallId), "x".repeat(8193)) })
@@ -3778,7 +3932,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             val sockets = SocketsAnswer(script.app, server.tlsConfig())
             // 1) Invalid DNS labels (trailing dot, empty label, leading hyphen) fail cleanly with Denied instead of SNIHostName crash.
             for (bad in listOf("wss://chat.example.com./x", "wss://a..b.com/x", "wss://-bad.example.com/x", "wss://bad-.example.com/x")) {
-                same("failed 2", script.ask(Kinds.nil) { sockets.open(it, bad, "", emptyMap(), 5_000, 5_000, 0, 4096, 2000, 16384, 8192) }, bad)
+                same("failed 2", script.ask(Kinds.nil) { sockets.open(it, bad, "", emptyMap(), 5_000, 5_000, 0, 4096, 2000, 16384, 8192, true) }, bad)
             }
 
             // 2) SecurityException from DNS resolver maps to Error.Denied (failed 2).
@@ -3786,11 +3940,11 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                 script.app,
                 TlsConfig(resolve = { _, _ -> throw SecurityException("blocked") }, useProxy = false),
             )
-            same("failed 2", script.ask(Kinds.nil) { deniedSockets.open(it, "wss://chat.example.com/x", "", emptyMap(), 5_000, 5_000, 0, 4096, 2000, 16384, 8192) })
+            same("failed 2", script.ask(Kinds.nil) { deniedSockets.open(it, "wss://chat.example.com/x", "", emptyMap(), 5_000, 5_000, 0, 4096, 2000, 16384, 8192, true) })
 
             // 3) While backpressured (inbox full), client does not flood the peer with pings every 50 ms.
             val id = script.begin(Kinds.nil, stays = true) {
-                sockets.open(it, "wss://chat.example.com/bp", "", emptyMap(), 5_000, 10_000, 50, 4096, 2000, 16384, 8192)
+                sockets.open(it, "wss://chat.example.com/bp", "", emptyMap(), 5_000, 10_000, 50, 4096, 2000, 16384, 8192, true)
             }
             same("", script.next())
             SystemClock.sleep(500)
@@ -3839,28 +3993,271 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
     },
 
+    "sockets_android negotiates permessage-deflate, stops zip bombs and exchanges binary frames" to {
+        // 1) Unit checks on Sec-WebSocket-Extensions negotiation parser.
+        same(true to null, parseDeflateResponse(emptyList(), offered = true))
+        same(false to null, parseDeflateResponse(listOf("permessage-deflate"), offered = false))
+        same(
+            true to DeflateConfig(serverNoContextTakeover = true, clientNoContextTakeover = true),
+            parseDeflateResponse(listOf("permessage-deflate; client_no_context_takeover; server_no_context_takeover"), offered = true),
+        )
+        same(
+            true to DeflateConfig(serverNoContextTakeover = false, clientNoContextTakeover = false),
+            parseDeflateResponse(listOf("permessage-deflate; server_max_window_bits=\"12\""), offered = true),
+        )
+        for (bad in listOf(
+            listOf("unknown-ext"),
+            listOf("permessage-deflate, other"),
+            listOf("permessage-deflate; client_max_window_bits=12"),
+            listOf("permessage-deflate; server_max_window_bits=7"),
+            listOf("permessage-deflate; server_max_window_bits=16"),
+            listOf("permessage-deflate; server_no_context_takeover=1"),
+            listOf("permessage-deflate; server_no_context_takeover; server_no_context_takeover"),
+        )) {
+            same(false to null, parseDeflateResponse(bad, offered = true), bad.toString())
+        }
+
+        val seenExt = CopyOnWriteArrayList<String>()
+        val clientFrames = LinkedBlockingQueue<WsServer.Companion.ClientFrame>()
+        val closeCodes = LinkedBlockingQueue<Int>()
+        val longText = "drip-deflate-payload-".repeat(80)
+        val rawBinary = ByteArray(256) { (it * 37 and 0xFF).toByte() }
+        val compressibleBinary = ByteArray(512) { (it % 7).toByte() }
+        val server = WsServer { req ->
+            seenExt += req.headers["sec-websocket-extensions"] ?: "-"
+            when (req.path) {
+                "/no-deflate" -> {
+                    WsServer.sendUpgrade(req.output, req.key)
+                    WsServer.sendServerFrame(req.output, 0x1, "plain".toByteArray())
+                }
+                "/deflate" -> {
+                    WsServer.sendUpgrade(
+                        req.output,
+                        req.key,
+                        listOf("Sec-WebSocket-Extensions: permessage-deflate; client_no_context_takeover; server_no_context_takeover"),
+                    )
+                    // Fragmented compressed UTF-8 text with interleaved Ping.
+                    val cText = WsServer.deflatePayload(longText.toByteArray(Charsets.UTF_8))
+                    val split = cText.size / 2
+                    WsServer.sendServerFrame(req.output, 0x1, cText.copyOfRange(0, split), fin = false, rsv = 4)
+                    WsServer.sendServerFrame(req.output, 0x9, "p".toByteArray(), fin = true, rsv = 0)
+                    WsServer.sendServerFrame(req.output, 0x0, cText.copyOfRange(split, cText.size), fin = true, rsv = 0)
+                    // Compressed binary frame.
+                    val cBin = WsServer.deflatePayload(compressibleBinary)
+                    WsServer.sendServerFrame(req.output, 0x2, cBin, fin = true, rsv = 4)
+                    // Uncompressed fragmented binary frame.
+                    WsServer.sendServerFrame(req.output, 0x2, rawBinary.copyOfRange(0, 100), fin = false, rsv = 0)
+                    WsServer.sendServerFrame(req.output, 0x0, rawBinary.copyOfRange(100, rawBinary.size), fin = true, rsv = 0)
+                    while (true) {
+                        val f = WsServer.readClientFrame(req.input) ?: break
+                        if (f.opcode == 0xA) continue // skip Pong
+                        clientFrames += f
+                        when (f.opcode) {
+                            0x1 -> {
+                                val decoded = if ((f.rsv and 4) != 0) WsServer.inflatePayload(f.payload) else f.payload
+                                WsServer.sendServerFrame(req.output, 0x1, WsServer.deflatePayload("ok:${String(decoded)}".toByteArray()), rsv = 4)
+                            }
+                            0x2 -> {
+                                val decoded = if ((f.rsv and 4) != 0) WsServer.inflatePayload(f.payload) else f.payload
+                                WsServer.sendServerFrame(req.output, 0x2, decoded)
+                            }
+                            0x8 -> {
+                                WsServer.sendServerClose(req.output, 1000, "")
+                                break
+                            }
+                        }
+                    }
+                }
+                "/context-takeover" -> {
+                    // Server omits server_no_context_takeover and reuses one Deflater sliding window across messages.
+                    WsServer.sendUpgrade(req.output, req.key, listOf("Sec-WebSocket-Extensions: permessage-deflate"))
+                    val deflater = java.util.zip.Deflater(java.util.zip.Deflater.DEFAULT_COMPRESSION, true)
+                    try {
+                        val m1 = "shared-dictionary-prefix-".repeat(20) + "one"
+                        val m2 = "shared-dictionary-prefix-".repeat(20) + "two"
+                        WsServer.sendServerFrame(req.output, 0x1, WsServer.deflatePayload(m1.toByteArray(), deflater), rsv = 4)
+                        WsServer.sendServerFrame(req.output, 0x1, WsServer.deflatePayload(m2.toByteArray(), deflater), rsv = 4)
+                    } finally {
+                        deflater.end()
+                    }
+                }
+                "/zip-bomb" -> {
+                    WsServer.sendUpgrade(
+                        req.output,
+                        req.key,
+                        listOf("Sec-WebSocket-Extensions: permessage-deflate; server_no_context_takeover"),
+                    )
+                    // 100 KB of zeros compresses to ~100 bytes; must be rejected at 4 KB message limit with Close 1009!
+                    val bomb = WsServer.deflatePayload(ByteArray(100_000))
+                    check(bomb.size < 512) { "expected tiny zip bomb, got ${bomb.size}" }
+                    WsServer.sendServerFrame(req.output, 0x1, bomb, rsv = 4)
+                    WsServer.readClientFrame(req.input)?.takeIf { it.opcode == 0x8 && it.payload.size >= 2 }?.let {
+                        closeCodes += ((it.payload[0].toInt() and 0xFF) shl 8) or (it.payload[1].toInt() and 0xFF)
+                    }
+                }
+                "/bad-deflate" -> {
+                    WsServer.sendUpgrade(
+                        req.output,
+                        req.key,
+                        listOf("Sec-WebSocket-Extensions: permessage-deflate; server_no_context_takeover"),
+                    )
+                    WsServer.sendServerFrame(req.output, 0x1, byteArrayOf(0xFF.toByte(), 0xFE.toByte(), 0xFD.toByte()), rsv = 4)
+                    WsServer.readClientFrame(req.input)?.takeIf { it.opcode == 0x8 && it.payload.size >= 2 }?.let {
+                        closeCodes += ((it.payload[0].toInt() and 0xFF) shl 8) or (it.payload[1].toInt() and 0xFF)
+                    }
+                }
+                "/rsv1-cont" -> {
+                    WsServer.sendUpgrade(
+                        req.output,
+                        req.key,
+                        listOf("Sec-WebSocket-Extensions: permessage-deflate; server_no_context_takeover"),
+                    )
+                    WsServer.sendServerFrame(req.output, 0x1, "a".toByteArray(), fin = false, rsv = 0)
+                    WsServer.sendServerFrame(req.output, 0x0, "b".toByteArray(), fin = true, rsv = 4)
+                }
+                "/rsv1-ping" -> {
+                    WsServer.sendUpgrade(
+                        req.output,
+                        req.key,
+                        listOf("Sec-WebSocket-Extensions: permessage-deflate; server_no_context_takeover"),
+                    )
+                    WsServer.sendServerFrame(req.output, 0x9, "p".toByteArray(), fin = true, rsv = 4)
+                }
+            }
+        }
+        server.use {
+            val script = Script(this)
+            val sockets = SocketsAnswer(script.app, server.tlsConfig())
+            val b64 = java.util.Base64.getEncoder()
+
+            // 2) deflate = false does not send Sec-WebSocket-Extensions.
+            val noId = script.begin(Kinds.nil, stays = true) {
+                sockets.open(it, "wss://chat.example.com/no-deflate", "", emptyMap(), 5_000, 5_000, 0, 1L shl 20, 2000, 16384, 8192, false)
+            }
+            same("", script.next())
+            same("[plain]", script.ask(Kinds.list(Kinds.text)) { sockets.next(it, Socket(noId)) })
+            script.app.cancelled(noId)
+            same("-", seenExt.removeAt(0))
+
+            // 3) Full permessage-deflate + binary frame round-trip.
+            val id = script.begin(Kinds.nil, stays = true) {
+                sockets.open(it, "wss://chat.example.com/deflate", "", emptyMap(), 5_000, 10_000, 0, 1L shl 20, 2000, 16384, 8192, true)
+            }
+            same("", script.next())
+            same("permessage-deflate; client_no_context_takeover", seenExt.removeAt(0))
+
+            val received = ArrayList<String>()
+            val eventRegex = Regex("""Record\(fields=\[(\d), ([^\]]*)\]\)""")
+            while (received.size < 3) {
+                val batch = script.ask(Kinds.list(SocketEventKind)) { sockets.next_event(it, Socket(id)) }!!
+                for (m in eventRegex.findAll(batch)) received += "${m.groupValues[1]}:${m.groupValues[2]}"
+            }
+            same("0:$longText", received[0])
+            same("1:${b64.encodeToString(compressibleBinary)}", received[1])
+            same("1:${b64.encodeToString(rawBinary)}", received[2])
+
+            // Outbound large text is compressed (RSV1=1) and echoes cleanly.
+            same("", script.ask(Kinds.nil) { sockets.send(it, Socket(id), longText) })
+            val sentBigText = clientFrames.poll(5, TimeUnit.SECONDS)!!
+            same(0x1, sentBigText.opcode)
+            same(4, sentBigText.rsv)
+            same(longText, String(WsServer.inflatePayload(sentBigText.payload), Charsets.UTF_8))
+            same("[Record(fields=[0, ok:$longText])]", script.ask(Kinds.list(SocketEventKind)) { sockets.next_event(it, Socket(id)) })
+
+            // Outbound tiny text stays uncompressed (RSV1=0).
+            same("", script.ask(Kinds.nil) { sockets.send(it, Socket(id), "tiny") })
+            val sentTiny = clientFrames.poll(5, TimeUnit.SECONDS)!!
+            same(0x1, sentTiny.opcode)
+            same(0, sentTiny.rsv)
+            same("tiny", String(sentTiny.payload, Charsets.UTF_8))
+            same("[Record(fields=[0, ok:tiny])]", script.ask(Kinds.list(SocketEventKind)) { sockets.next_event(it, Socket(id)) })
+
+            // Outbound binary (empty, small, and compressible) round-trips cleanly.
+            same("", script.ask(Kinds.nil) { sockets.send_binary(it, Socket(id), "") })
+            val sentEmptyBin = clientFrames.poll(5, TimeUnit.SECONDS)!!
+            same(0x2, sentEmptyBin.opcode)
+            same(0, sentEmptyBin.payload.size)
+            same("[Record(fields=[1, ])]", script.ask(Kinds.list(SocketEventKind)) { sockets.next_event(it, Socket(id)) })
+
+            val compB64 = b64.encodeToString(compressibleBinary)
+            same("", script.ask(Kinds.nil) { sockets.send_binary(it, Socket(id), compB64) })
+            val sentCompBin = clientFrames.poll(5, TimeUnit.SECONDS)!!
+            same(0x2, sentCompBin.opcode)
+            same(4, sentCompBin.rsv)
+            check(WsServer.inflatePayload(sentCompBin.payload).contentEquals(compressibleBinary))
+            same("[Record(fields=[1, $compB64])]", script.ask(Kinds.list(SocketEventKind)) { sockets.next_event(it, Socket(id)) })
+
+            // Invalid base64 fails cleanly without tearing down the socket.
+            for (bad in listOf("not!valid", "AA", "====", "A===")) {
+                same("failed 4 Invalid base64 data", script.ask(Kinds.nil) { sockets.send_binary(it, Socket(id), bad) }, bad)
+            }
+            same("", script.ask(Kinds.nil) { sockets.send_binary(it, Socket(id), b64.encodeToString(byteArrayOf(9, 8, 7))) })
+            clientFrames.poll(5, TimeUnit.SECONDS)!!
+            same("[Record(fields=[1, ${b64.encodeToString(byteArrayOf(9, 8, 7))}])]", script.ask(Kinds.list(SocketEventKind)) { sockets.next_event(it, Socket(id)) })
+            script.app.cancelled(id)
+
+            // 4) Context takeover across multiple server messages works cleanly.
+            val ctId = script.begin(Kinds.nil, stays = true) {
+                sockets.open(it, "wss://chat.example.com/context-takeover", "", emptyMap(), 5_000, 5_000, 0, 1L shl 20, 2000, 16384, 8192, true)
+            }
+            same("", script.next())
+            val ctGot = ArrayList<String>()
+            while (ctGot.size < 2) {
+                val batch = script.ask(Kinds.list(Kinds.text)) { sockets.next(it, Socket(ctId)) }!!
+                ctGot += batch.removeSurrounding("[", "]").split(", ")
+            }
+            same(
+                listOf("shared-dictionary-prefix-".repeat(20) + "one", "shared-dictionary-prefix-".repeat(20) + "two"),
+                ctGot,
+            )
+            script.app.cancelled(ctId)
+
+            // 5) Zip bomb (100 KB inflated from ~100 bytes against 4 KB limit) rejected with Close 1009!
+            fun openAndReadLimit(path: String): String {
+                val cid = script.begin(Kinds.nil, stays = true) {
+                    sockets.open(it, "wss://chat.example.com$path", "", emptyMap(), 5_000, 5_000, 0, 4096L, 2000, 16384, 8192, true)
+                }
+                val opened = script.next()!!
+                if (opened.isNotEmpty()) return opened
+                val res = script.ask(Kinds.list(SocketEventKind)) { sockets.next_event(it, Socket(cid)) }!!
+                script.app.cancelled(cid)
+                return res
+            }
+            same("failed 4 A message is too long", openAndReadLimit("/zip-bomb"))
+            same(1009, closeCodes.poll(5, TimeUnit.SECONDS))
+            same("failed 4 The server broke the web socket rules", openAndReadLimit("/bad-deflate"))
+            same(1002, closeCodes.poll(5, TimeUnit.SECONDS))
+            same("failed 4 The server broke the web socket rules", openAndReadLimit("/rsv1-cont"))
+            same("failed 4 The server broke the web socket rules", openAndReadLimit("/rsv1-ping"))
+        }
+    },
+
     "sockets_android frame decoder never crashes or exceeds limit on random bytes" to {
         val rng = java.util.Random(42)
         val limit = 4096
         repeat(500) {
-            val decoder = FrameDecoder(limit)
-            val total = 1 + rng.nextInt(4096)
-            val bytes = ByteArray(total).also(rng::nextBytes)
-            // Half the runs also exercise realistic header starts with random lengths/flags.
-            if (it % 2 == 0 && total >= 2) {
-                bytes[0] = (rng.nextInt(256)).toByte()
-                bytes[1] = (rng.nextInt(128)).toByte() // unmasked server frame
-            }
-            var off = 0
-            while (off < bytes.size) {
-                val step = minOf(1 + rng.nextInt(19), bytes.size - off)
-                val ok = decoder.feed(bytes, off, step) { ev ->
-                    if (ev is FrameEvent.Text) {
-                        check(ev.utf8Bytes <= limit) { "emitted ${ev.utf8Bytes} > $limit" }
-                    }
+            val cfg = if (it % 3 == 0) DeflateConfig(serverNoContextTakeover = true) else null
+            FrameDecoder(limit, cfg).use { decoder ->
+                val total = 1 + rng.nextInt(4096)
+                val bytes = ByteArray(total).also(rng::nextBytes)
+                // Half the runs also exercise realistic header starts with random lengths/flags.
+                if (it % 2 == 0 && total >= 2) {
+                    bytes[0] = (rng.nextInt(256)).toByte()
+                    bytes[1] = (rng.nextInt(128)).toByte() // unmasked server frame
                 }
-                if (!ok) break
-                off += step
+                var off = 0
+                while (off < bytes.size) {
+                    val step = minOf(1 + rng.nextInt(19), bytes.size - off)
+                    val ok = decoder.feed(bytes, off, step) { ev ->
+                        when (ev) {
+                            is FrameEvent.Text -> check(ev.utf8Bytes <= limit) { "emitted ${ev.utf8Bytes} > $limit" }
+                            is FrameEvent.Binary -> check(ev.bytes.size <= limit) { "emitted binary ${ev.bytes.size} > $limit" }
+                            else -> Unit
+                        }
+                    }
+                    if (!ok) break
+                    off += step
+                }
             }
         }
     },
@@ -3912,13 +4309,20 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                                 Kinds.int.read(inputs),
                                 Kinds.int.read(inputs),
                                 Kinds.int.read(inputs),
+                                Kinds.bool.read(inputs),
                             )
                         }
                         "sockets.Sockets.send" -> tries(call, effect, false, Kinds.nil) {
                             ws.send(it, Socket(Kinds.int.read(inputs)), Kinds.text.read(inputs))
                         }
+                        "sockets.Sockets.send_binary" -> tries(call, effect, false, Kinds.nil) {
+                            ws.send_binary(it, Socket(Kinds.int.read(inputs)), Kinds.text.read(inputs))
+                        }
                         "sockets.Sockets.next" -> tries(call, effect, false, Kinds.list(Kinds.text)) {
                             ws.next(it, Socket(Kinds.int.read(inputs)))
+                        }
+                        "sockets.Sockets.next_event" -> tries(call, effect, false, Kinds.list(SocketEventKind)) {
+                            ws.next_event(it, Socket(Kinds.int.read(inputs)))
                         }
                         "sockets.Sockets.close" -> tries(call, effect, false, Kinds.nil) {
                             ws.close(it, Socket(Kinds.int.read(inputs)), Kinds.int.read(inputs), Kinds.text.read(inputs))

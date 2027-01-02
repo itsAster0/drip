@@ -154,7 +154,7 @@ With [`use camera`](guide/camera.md), an app embeds `camera.preview` in its own 
 
 ## Web sockets
 
-With [`use sockets`](guide/sockets.md), an app opens a `wss://` connection to a host listed in `needs Sockets(..)`, sends and receives UTF-8 text messages, and closes it cleanly when the block ends, when no screen shows the source, or when the app goes to the background. Binary frames fail with Close `1003`, unread messages pause reading at `message` (1 MB by default), and concurrent sends over the limit fail with `.Full`. See [sockets.md](sockets.md).
+With [`use sockets`](guide/sockets.md), an app opens a `wss://` connection to a host listed in `needs Sockets(..)`, negotiates `permessage-deflate` compression by default (`deflate: true`), exchanges UTF-8 text (`send`/`next`) and base64-encoded binary frames (`send_binary`/`next_event`), and closes cleanly when the block ends, when no screen shows the source, or when the app goes to the background. Calling text-only `next` on a binary frame still fails with Close `1003`, unread messages pause reading at `message` (1 MB by default), and concurrent sends over the limit fail with `.Full`. See [sockets.md](sockets.md).
 
 ## Sensors
 
@@ -533,7 +533,8 @@ Both begin with three values, and take the rest by name:
 | `start_public` | The user finds it with the files of the phone, in `Download/<name of the app>`, and can give it to any app. Up to Android 10, also apps that may read all files | Stays |
 
 - **They go on when the app closes, after a restart of the phone and after an update of the app.** Without a network they wait for one.
-- **After a break they go on where they stopped**, when the server says which version of the file it is (`ETag`) and gives parts of it (`Range`). Otherwise the file begins anew, also when somebody has deleted the half one. It's done only when all of it is there.
+- **After a break they go on where they stopped**, when the server gives a strong `ETag` or a `Last-Modified` date (sent back in `If-Range`) and supports `Range`. Otherwise the file begins anew, also when somebody has deleted the half one. It's done only when all of it is there.
+- **Rate limits and busy servers are respected:** when a retryable status (`429`, `503`, and other `5xx`/timeout codes) includes a `Retry-After` header (delta-seconds or HTTP-date), the plugin waits for that delay (capped at one hour) instead of hammering with the fixed retry backoff.
 - **One with a `form` is sent once.** When it breaks off after that, it fails, because the server may have done something already.
 - **A server may send the download on**, up to five times by default (`downloads.redirects`), to servers that `needs` names, and only with `https`. Anything else fails.
 - **The script has a name and never a path.** The name is its own, such as the `id` of the file, so it can be in a `saved`.
@@ -541,11 +542,13 @@ Both begin with three values, and take the rest by name:
 - **`start_public` needs a permission up to Android 9.** The app's manifest says so with `android:maxSdkVersion="28"`, and `drip release` shows the line. The user is asked at the first use, and a no is `.Denied`.
 - An event can take some minutes when the app is closed. Longer work belongs in a [job](#jobs-at-a-moment). It can come a second time when the phone goes off in the middle of it.
 
-Timeouts, redirects, retries, update rates and `http_engine` (Android's Chrome-based HTTP stack, off by default) have defaults in `plugins/downloads.drip` (15 s connect, 30 s wait, 5 redirects, 10 tries, 500 ms open-app poll). Change them in `app.drip`, or pass `limits: downloads.Limits { ... }` per download:
+Timeouts, redirects, retries, update rates, `http_engine` (Android's Chrome-based HTTP stack, off by default) and `foreground` (foreground-service fallback for aggressive OEM battery killers, off by default) have defaults in `plugins/downloads.drip` (15 s connect, 30 s wait, 5 redirects, 10 tries, 500 ms open-app poll). Change them in `app.drip`, or pass `limits: downloads.Limits { ... }` per download:
 
 ```
-settings downloads { tries: 20  wait: 1m  poll: 1s }
+settings downloads { tries: 20  wait: 1m  poll: 1s  foreground: true }
 ```
+
+Setting `foreground: true` in `app.drip` merges `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC` and `plugin.downloads_android.LoadsForegroundService` (`dataSync`) into `AndroidManifest.xml` during `drip native` (and `drip release` checks them). Leaving it `false` adds no permissions or services to the app.
 
 ### When a download fails
 

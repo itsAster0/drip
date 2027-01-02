@@ -1,4 +1,4 @@
-// Bidirectional text connections over TLS (`wss://`). `sockets_android` does the work on Android, and an app can bring another one.
+// Bidirectional text and binary connections over TLS (`wss://`). `sockets_android` does the work on Android, and an app can bring another one.
 
 pub settings {
   /// Time to finish closing.
@@ -15,10 +15,18 @@ pub settings {
   ping: duration = 30s from 0ms to 5m
   /// Largest single message, in or out, and most unread bytes kept waiting.
   message: size = 1 MB from 1 KB to 16 MB at most app.memory
+  /// Negotiate `permessage-deflate` compression when the server supports it.
+  deflate: bool = true
 }
 
 /// A web socket that is open.
 pub type Socket { }
+
+/// One message received from a web socket: UTF-8 text or base64-encoded binary bytes.
+pub enum Event {
+  Message(text)
+  Binary(text)
+}
 
 /// Web sockets over TLS (`wss://`). Only hosts from `needs` are allowed.
 pub effect Sockets(wss: text) {
@@ -34,21 +42,29 @@ pub effect Sockets(wss: text) {
     grace: duration = settings.grace,
     handshake: int = settings.handshake,
     proxy: int = settings.proxy,
+    deflate: bool = settings.deflate,
     run: (Socket) -> T!
   ) -> T!
   /// Sends one UTF-8 text message. Fails with `.Full` if too much already waits to be sent (nothing of this message was sent).
   send(socket: Socket, text: text) -> nil!
+  /// Sends one binary message encoded as standard base64 text. Fails cleanly if `base64` is invalid, exceeds `message`, or with `.Full` under backpressure.
+  send_binary(socket: Socket, base64: text) -> nil!
   /// All text messages that came since the last time, in their order. Waits when there are none.
-  /// Fails when the connection is gone, but only after the last message. When unread messages reach `message`, the server has to wait.
+  /// Fails when the connection is gone, or with Close `1003` if the server sends a binary frame. When unread messages reach `message`, the server has to wait.
   next(socket: Socket) -> [text]!
+  /// All text and binary messages that came since the last time, in their order. Waits when there are none.
+  /// Binary frames arrive as `.Binary(base64)`. Fails when the connection is gone, but only after earlier unread messages.
+  next_event(socket: Socket) -> [Event]!
   /// Sends a clean close frame (`1000` by default) and ends the connection.
   close(socket: Socket, code: int = 1000, reason: text = "") -> nil!
 }
 
 // Stand-in for `drip test` and `drip sim`: lets a test send messages from the server, drop the connection and inspect what was sent.
 state fake_open = false
-state fake_inbox: [text] = []
+state fake_inbox: [Event] = []
 state fake_sent: [text] = []
+state fake_sent_binary: [text] = []
+state fake_sent_events: [Event] = []
 state fake_error: Error? = nil
 
 test answer Sockets {
@@ -62,7 +78,8 @@ test answer Sockets {
     message: int,
     grace: duration,
     handshake: int,
-    proxy: int
+    proxy: int,
+    deflate: bool
   ) -> nil! {
     if let err = fake_error {
       fake_error = nil
@@ -77,8 +94,52 @@ test answer Sockets {
       fail(err)
     }
     fake_sent.push(text)
+    fake_sent_events.push(.Message(text))
+  }
+  send_binary(socket: Socket, base64: text) -> nil! {
+    if !fake_open { fail("The connection is closed") }
+    if !valid_base64(base64) { fail("Invalid base64 data") }
+    if let err = fake_error {
+      fake_error = nil
+      fail(err)
+    }
+    fake_sent_binary.push(base64)
+    fake_sent_events.push(.Binary(base64))
   }
   next(socket: Socket) -> [text]! {
+    while fake_inbox.len == 0 && fake_error == nil && fake_open {
+      test_wait("sockets")
+    }
+    if fake_inbox.len > 0 {
+      var texts: [text] = []
+      var rest: [Event] = []
+      var hit_binary = false
+      for item in fake_inbox {
+        if hit_binary {
+          rest.push(item)
+        } else if let .Message(t) = item {
+          texts.push(t)
+        } else {
+          hit_binary = true
+          rest.push(item)
+        }
+      }
+      if texts.len > 0 {
+        fake_inbox = rest
+        return texts
+      }
+      fake_inbox = []
+      fake_open = false
+      fail("The server sent binary data")
+    }
+    if let err = fake_error {
+      fake_error = nil
+      fake_open = false
+      fail(err)
+    }
+    fail(.Offline)
+  }
+  next_event(socket: Socket) -> [Event]! {
     while fake_inbox.len == 0 && fake_error == nil && fake_open {
       test_wait("sockets")
     }
@@ -105,9 +166,34 @@ fn valid_code(code: int) -> bool {
   return (code >= 1000 && code <= 1003) || (code >= 1007 && code <= 1011) || (code >= 3000 && code <= 4999)
 }
 
+fn valid_base64(data: text) -> bool {
+  let codes = data.codes()
+  let n = codes.len
+  if n % 4 != 0 { return false }
+  if n == 0 { return true }
+  var pad = 0
+  for i in 0..n {
+    let c = codes[i]
+    let ok = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 43 || c == 47
+    if c == 61 {
+      pad = pad + 1
+      if i < n - 2 || pad > 2 { return false }
+    } else if !ok || pad > 0 {
+      return false
+    }
+  }
+  return true
+}
+
 /// Only for tests: delivers one text message from the server to the open socket.
 pub fn receive(message: text) {
-  fake_inbox.push(message)
+  fake_inbox.push(.Message(message))
+  test_wake("sockets")
+}
+
+/// Only for tests: delivers one base64-encoded binary message from the server to the open socket.
+pub fn receive_binary(base64: text) {
+  fake_inbox.push(.Binary(base64))
   test_wake("sockets")
 }
 
@@ -119,3 +205,9 @@ pub fn drop(why: Error = .Offline) {
 
 /// Only for tests: all text messages sent by the script so far.
 pub fn sent() -> [text] { fake_sent }
+
+/// Only for tests: all base64-encoded binary messages sent by the script so far.
+pub fn sent_binary() -> [text] { fake_sent_binary }
+
+/// Only for tests: all text and binary messages sent by the script so far, in order.
+pub fn sent_events() -> [Event] { fake_sent_events }

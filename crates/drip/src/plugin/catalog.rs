@@ -225,7 +225,7 @@ const SPECS: &[Spec] = &[
     },
     Spec {
         name: "sockets",
-        about: "Bidirectional text web sockets over TLS (wss://)",
+        about: "Bidirectional text and binary web sockets over TLS (wss://)",
         deps: &[],
         extras: &[],
         notes: &[],
