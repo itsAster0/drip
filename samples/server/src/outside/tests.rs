@@ -1,4 +1,5 @@
 use super::*;
+use drip_engine::release::sha256;
 use crate::tests::{NOW, Temp, api, publish_air, publish_build, test_keys, test_owner};
 use crate::{Settings, Setup, logins, outside_logins, outside_looks, webhooks};
 use drip_server_core::Delivery;
@@ -848,4 +849,180 @@ fn outside_looks_wrong_answers_leave_the_core_rules_in_place() {
     assert_eq!(status, 503);
     assert!(began.elapsed() < Duration::from_secs(2));
     running.stop();
+}
+
+#[test]
+fn webhooks_a_later_app_starts_at_its_first_event_also_after_a_restart() {
+    let backend = Backend::new();
+    let world = World::new(
+        "webhooks-late-app",
+        &format!("webhook {}\n", backend.at("/hook")),
+    );
+    let setup = world.setup();
+    let running = setup.build(&[&webhooks]).unwrap().start("127.0.0.1:0").unwrap();
+    std::thread::sleep(Duration::from_millis(250));
+    assert!(backend.requests().is_empty());
+    running.stop();
+    // The address was seen before this app existed; the app must still tell its first release.
+    let late = "in.late";
+    let seen = test_owner(&world.core)
+        .register(late, world.key.clone(), world.keys.second_public().unwrap())
+        .unwrap()
+        .seen;
+    publish_build(&world.core, &world.keys, late, &world.key, seen);
+    let setup = world.setup();
+    let running = setup.build(&[&webhooks]).unwrap().start("127.0.0.1:0").unwrap();
+    assert!(
+        wait_for(5.0, || {
+            backend
+                .requests()
+                .iter()
+                .filter(|request| {
+                    let map = request.json();
+                    map.get("app") == Some(&Json::Text(late.into()))
+                        && map.get("release") == Some(&Json::Number(1))
+                })
+                .count()
+                >= 2
+        }),
+        "the first events of the later app didn't arrive"
+    );
+    assert!(
+        backend
+            .requests()
+            .iter()
+            .all(|request| request.json().get("app") == Some(&Json::Text(late.into())))
+    );
+    running.stop();
+}
+
+#[test]
+fn webhooks_a_broken_app_does_not_stop_another_app() {
+    let backend = Backend::new();
+    let mut world = World::new(
+        "webhooks-broken-app",
+        &format!("webhook {}\n", backend.at("/hook")),
+    );
+    let setup = world.setup();
+    let running = setup.build(&[&webhooks]).unwrap().start("127.0.0.1:0").unwrap();
+    std::thread::sleep(Duration::from_millis(250));
+    let broken = "in.broken";
+    test_owner(&world.core)
+        .register(
+            broken,
+            world.key.clone(),
+            world.keys.second_public().unwrap(),
+        )
+        .unwrap();
+    let root = world._temp.0.join("store/apps").join(broken);
+    std::fs::write(root.join("state"), b"broken\n").unwrap();
+    std::fs::write(root.join("log/1"), b"broken\n").unwrap();
+    world.publish(2);
+    assert!(
+        wait_for(5.0, || {
+            backend.requests().iter().any(|request| {
+                let map = request.json();
+                map.get("app") == Some(&Json::Text(APP.into()))
+                    && map.get("release") == Some(&Json::Number(2))
+            })
+        }),
+        "the good app was held up by the broken one"
+    );
+    running.stop();
+}
+
+#[test]
+fn webhooks_sign_every_request_with_the_current_time() {
+    let backend = Backend::new();
+    let mut world = World::new(
+        "webhooks-time",
+        &format!("webhook {}\n", backend.at("/hook")),
+    );
+    let time = world.clock.clone();
+    backend.plan(move |index, _| {
+        if index == 0 {
+            time.store(NOW + 500, Ordering::SeqCst);
+        }
+        Reply::ok()
+    });
+    let setup = world.setup();
+    let running = setup.build(&[&webhooks]).unwrap().start("127.0.0.1:0").unwrap();
+    std::thread::sleep(Duration::from_millis(250));
+    world.publish(2);
+    assert!(
+        wait_for(5.0, || backend.requests().len() >= 2),
+        "the two events didn't both arrive"
+    );
+    let requests = backend.requests();
+    let key = secret(&world.home).unwrap();
+    let first = requests[0].headers.get("drip-signature").unwrap();
+    let second = requests[1].headers.get("drip-signature").unwrap();
+    assert!(first.starts_with(&format!("{NOW}.")), "{first}");
+    assert!(second.starts_with(&format!("{}.", NOW + 500)), "{second}");
+    assert!(verify(&key, first, &requests[0].body, NOW));
+    assert!(verify(&key, second, &requests[1].body, NOW + 500));
+    running.stop();
+}
+
+#[test]
+fn webhooks_accept_any_2xx_answer_without_reading_it() {
+    let backend = Backend::new();
+    backend.plan(|index, _| {
+        if index == 0 {
+            Reply {
+                status: 204,
+                body: vec![],
+                delay: Duration::ZERO,
+                headers: vec![],
+            }
+        } else {
+            Reply::body(b"ok")
+        }
+    });
+    let mut world = World::new(
+        "webhooks-any-2xx",
+        &format!("webhook {}\n", backend.at("/hook")),
+    );
+    let setup = world.setup();
+    let running = setup.build(&[&webhooks]).unwrap().start("127.0.0.1:0").unwrap();
+    std::thread::sleep(Duration::from_millis(250));
+    world.publish(2);
+    assert!(
+        wait_for(5.0, || backend.requests().len() >= 2),
+        "a 204 or a text answer wasn't accepted"
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(backend.requests().len(), 2);
+    running.stop();
+}
+
+#[test]
+fn webhooks_keep_one_small_position_file_for_each_address_and_app() {
+    let backend = Backend::new();
+    let mut world = World::new(
+        "webhooks-position-file",
+        &format!("webhook {}\n", backend.at("/hook")),
+    );
+    let setup = world.setup();
+    let running = setup.build(&[&webhooks]).unwrap().start("127.0.0.1:0").unwrap();
+    std::thread::sleep(Duration::from_millis(250));
+    world.publish(2);
+    world.publish(3);
+    assert!(
+        wait_for(5.0, || backend.requests().len() >= 4),
+        "the events didn't arrive"
+    );
+    running.stop();
+    let root = world.home.join("store/own/webhooks");
+    let key = sha256(backend.at("/hook").as_bytes()).to_string();
+    assert!(!root.join("values").exists());
+    assert!(root.join("seen").join(&key).exists());
+    let positions = root.join("positions").join(&key);
+    let names: Vec<_> = std::fs::read_dir(&positions)
+        .unwrap()
+        .map(|it| it.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(names, [APP]);
+    let text = std::fs::read_to_string(positions.join(APP)).unwrap();
+    assert!(!text.is_empty() && text.len() < 300);
 }

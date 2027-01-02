@@ -48,7 +48,7 @@ Use `candidates` to see what is old and unreferenced. `prune` scans again before
 and releases during pruning to avoid a race between checking a file's date and removing it.
 
 Start with `events(app, None, limit)` and save `next` before admitting new changes. Pass that position
-to read what followed. Save the next position after processing a page. A crash may repeat an id.
+to read what followed. Pass an empty text as `after` to read from the start. Save the next position after processing a page. A crash may repeat an id.
 One release may move several channels. A configured share of 100 can still have a rule.
 `changes(app, before, limit)` reads committed entries newest first, up to 256, within the
 caller's channels. Pass the returned `next` as `before` for the older page. Release entries need

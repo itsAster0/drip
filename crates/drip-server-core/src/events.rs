@@ -123,7 +123,11 @@ impl Context<'_> {
             next: position(&book, book.texts().len(), 0),
         };
         let Some(after) = after else { return Ok(page) };
-        let (number, offset) = read_position(&book, after).ok_or_else(invalid)?;
+        let (number, offset) = if after.is_empty() {
+            (1, 0)
+        } else {
+            read_position(&book, after).ok_or_else(invalid)?
+        };
         let start = if offset == 0 { number + 1 } else { number };
         if start > book.texts().len() {
             return Ok(page);

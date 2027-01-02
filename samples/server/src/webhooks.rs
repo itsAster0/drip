@@ -1,13 +1,12 @@
 //! Sends each new event of every app to the backends listed with `webhook`.
 use std::collections::BTreeMap;
-use std::io;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use drip_engine::release::sha256;
-use drip_server_core::{Action, Builder, Context, Event, Json, Kind, Query, View};
+use drip_server_core::{Action, Builder, Context, Core, Event, Json, Kind, Query, Store, View};
 
-use crate::outside::{self, Signer};
+use crate::outside::Signer;
 use crate::{Own, Setup};
 
 /// The longest wait after a failure.
@@ -22,6 +21,11 @@ struct Backoff {
 fn wait_for(failures: u32) -> Duration {
     let seconds = 1u64 << failures.saturating_sub(1).min(11);
     Duration::from_secs(seconds).min(MOST)
+}
+
+enum Failed {
+    App(String),
+    Address(String),
 }
 
 fn event_json(event: &Event) -> BTreeMap<String, Json> {
@@ -59,18 +63,50 @@ fn event_json(event: &Event) -> BTreeMap<String, Json> {
     ])
 }
 
-fn send(signer: &Signer, address: &str, event: &Event, now: u64, wait: u64) -> Result<(), String> {
+fn send(
+    signer: &Signer,
+    address: &str,
+    event: &Event,
+    now: u64,
+    wait: u64,
+) -> Result<(), String> {
     let body = Json::Object(event_json(event))
         .encode()
         .ok_or_else(|| "the event is too large".to_string())?;
-    let (status, answer) = signer.post(address, &body, now, wait)?;
-    if !(200..300).contains(&status) {
-        return Err(format!("the address answered {status}"));
+    let (status, _) = signer.post(address, &body, now, wait)?;
+    if (200..300).contains(&status) {
+        Ok(())
+    } else {
+        Err(format!("the address answered {status}"))
     }
-    if outside::fields(&answer, &[]).is_none() {
-        return Err("the answer isn't an empty JSON object".into());
+}
+
+fn address_key(address: &str) -> String {
+    sha256(address.as_bytes()).to_string()
+}
+
+fn seen_path(address: &str) -> String {
+    format!("seen/{}", address_key(address))
+}
+
+fn position_path(address: &str, app: &str) -> String {
+    format!("positions/{}/{app}", address_key(address))
+}
+
+fn read_position(owner: &Own, path: &str) -> Result<Option<String>, String> {
+    match owner.read(path, 512) {
+        Ok(Some(bytes)) => String::from_utf8(bytes)
+            .map(Some)
+            .map_err(|_| "the saved position isn't text".into()),
+        Ok(None) => Ok(None),
+        Err(error) => Err(error.to_string()),
     }
-    Ok(())
+}
+
+fn write_position(owner: &Own, path: &str, text: &str) -> Result<(), String> {
+    owner
+        .replace(path, text.as_bytes())
+        .map_err(|error| error.to_string())
 }
 
 fn send_app(
@@ -79,71 +115,59 @@ fn send_app(
     signer: &Signer,
     address: &str,
     app: &str,
-    now: u64,
+    core: &Core,
     wait: u64,
-) -> Result<(), String> {
-    let key = format!("outside-{}", sha256(address.as_bytes()));
-    let log = owner.values(app, &key)?;
-    let latest = log.latest().map_err(|error| error.to_string())?;
-    let (mut seen, mut cursor) = match latest {
-        Some(value) => (value.seen, value.text),
-        None => {
-            let page = caller.events(app, None, 1).map_err(|why| why.to_string())?;
-            match log.change(0, "webhooks", "first seen", &page.next) {
-                Ok(_) => return Ok(()),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(()),
-                Err(error) => return Err(error.to_string()),
-            }
-        }
-    };
+) -> Result<(), Failed> {
+    let path = position_path(address, app);
+    // No file means the app came after the address was first seen: begin at its start.
+    let mut cursor = read_position(owner, &path).map_err(Failed::App)?.unwrap_or_default();
     loop {
         let page = caller
             .events(app, Some(&cursor), 1)
-            .map_err(|why| why.to_string())?;
+            .map_err(|why| Failed::App(why.to_string()))?;
         let Some(event) = page.items.into_iter().next() else {
+            if page.next != cursor {
+                write_position(owner, &path, &page.next).map_err(Failed::App)?;
+            }
             return Ok(());
         };
-        send(signer, address, &event, now, wait)?;
-        match log.change(seen, "webhooks", "sent", &page.next) {
-            Ok(value) => {
-                seen = value.seen;
-                cursor = page.next;
-            }
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                let latest = log
-                    .latest()
-                    .map_err(|error| error.to_string())?
-                    .ok_or_else(|| "the position went away".to_string())?;
-                seen = latest.seen;
-                cursor = latest.text;
-            }
-            Err(error) => return Err(error.to_string()),
-        }
+        let now = core.now();
+        send(signer, address, &event, now, wait).map_err(Failed::Address)?;
+        write_position(owner, &path, &page.next).map_err(Failed::App)?;
+        cursor = page.next;
     }
 }
 
-fn caller_now(caller: &Context<'_>) -> u64 {
-    if let Ok(View::Apps(apps)) = caller.state(Query::Apps)
-        && let Some(app) = apps.first()
-        && let Ok(View::App { now, .. }) = caller.state(Query::App(app))
-    {
-        return now;
+fn first_seen(
+    caller: &Context<'_>,
+    owner: &Own,
+    address: &str,
+    apps: &[String],
+) -> Result<(), String> {
+    for app in apps {
+        match caller.events(app, None, 1) {
+            Ok(page) => {
+                if let Err(why) = write_position(owner, &position_path(address, app), &page.next) {
+                    eprintln!("webhooks: {address}, {app}: {why}");
+                }
+            }
+            Err(why) => eprintln!("webhooks: {address}, {app}: {why}"),
+        }
     }
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
+    write_position(owner, &seen_path(address), "1")
 }
 
 /// Sends events to every `webhook` address, each on its own clock job.
 pub fn webhooks(builder: Builder, setup: &Setup) -> Result<Builder, String> {
     let mut builder = builder;
     let signer = Arc::new(Signer::new(&setup.settings.home));
+    let core = setup.core();
     let wait = setup.settings.call.as_secs().clamp(1, 60);
     for address in &setup.settings.webhooks {
         let address = address.clone();
         let owner = setup.own("webhooks")?;
         let signer = signer.clone();
+        let core = core.clone();
         let actor = setup.job("webhooks", &[Action::State, Action::Events]);
         let backoff = Arc::new(Mutex::new(Backoff::default()));
         builder = builder.every(setup.settings.look, actor, move |caller| {
@@ -159,9 +183,15 @@ pub fn webhooks(builder: Builder, setup: &Setup) -> Result<Builder, String> {
                     Ok(_) => return Err("the apps can't be read".into()),
                     Err(why) => return Err(why.to_string()),
                 };
-                let now = caller_now(caller);
+                if read_position(&owner, &seen_path(&address))?.is_none() {
+                    return first_seen(caller, &owner, &address, &apps);
+                }
                 for app in apps {
-                    send_app(caller, &owner, &signer, &address, &app, now, wait)?;
+                    match send_app(caller, &owner, &signer, &address, &app, &core, wait) {
+                        Ok(()) => {}
+                        Err(Failed::App(why)) => eprintln!("webhooks: {address}, {app}: {why}"),
+                        Err(Failed::Address(why)) => return Err(why),
+                    }
                 }
                 Ok(())
             })();

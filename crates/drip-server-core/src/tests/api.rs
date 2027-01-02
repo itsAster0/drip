@@ -180,6 +180,10 @@ fn a_signed_release_crosses_http_and_only_one_change_at_its_revision_wins() {
     assert!(text.contains(r#""kind":"released""#));
     assert!(text.contains(r#""reason":"try \"it\"""#));
     assert!(Json::read(&page).is_some());
+    let start = run(events, br#"{"after":"","limit":10}"#);
+    let text = str::from_utf8(&start).unwrap();
+    assert!(text.contains(r#""kind":"released""#), "{text}");
+    assert!(text.contains(r#""release":1"#), "{text}");
     let page = run(events, br#"{"before":null,"limit":2}"#);
     let Some(Json::Object(fields)) = Json::read(&page) else {
         panic!()
