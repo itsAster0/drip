@@ -211,10 +211,11 @@ let page = Http.post("/code", form: ["code": code], headers: ["User-Agent": brow
 if page.url.has("/login/error") { fail("The code was wrong") }
 ```
 
-- All four calls take `query: ["ticket": token]`. Names and values are encoded as UTF-8. Leave those names out of `url`. Only the first request gets them. They stay out of `page.url`.
+- All six calls (`get`, `post`, `post_json`, `upload`, `put`, `request`) take `query: ["ticket": token]`. Names and values are encoded as UTF-8. Leave those names out of `url`. Only the first request gets them. They stay out of `page.url`.
 - `headers` go with the question, also when the server sends it on to a page of its own. What the connection says by itself, such as `Host`, `Content-Type` and
   `Cookie`, isn't taken, and neither is a line end: then the call fails and nothing is sent. They're `private`, because a key for a server often is one of them.
-- `send: .Parts` sends a form as `multipart/form-data`, as some servers want it. `Http.upload` streams 1 to 10 files by default (`http.file_count`) alongside `form`, and `Http.put` streams one file as the raw body (`PUT`). See [uploads.md](uploads.md).
+- `send: .Parts` sends a form as `multipart/form-data`, as some servers want it. `Http.post_json(url, body)` sends already encoded UTF-8 JSON (`Content-Type: application/json`) and accepts `private text`. `Http.upload` streams 1 to 10 files by default (`http.file_count`) alongside `form`, and `Http.put` streams one file as the raw body (`PUT`). See [uploads.md](uploads.md).
+- `Http.request` sends any valid ASCII HTTP method and returns `PrivatePage` (`status`, `body`, `secret_body`, `secrets`, `cookies`, `url`). With `private_body: true`, the whole answer lands in `secret_body: private text` and `body` stays `""`, keeping OAuth replies, messages and one-time keys out of [`Replay`](replay.md#nothing-private). With `extract_private: ["access_token", "user.key"]`, `http_android` removes those dot-separated JSON fields before `body` reaches Drip and returns them in `secrets: private [text: text]` (if the reply isn't a single JSON object, `body` stays `""` so nothing leaks).
 - `page.url` is the last address. Some servers answer a wrong password with a redirect and a page that says 200, so only the address tells.
 - `http_engine: true` (in `settings http` or per call) uses Android's Chrome-based `HttpEngine` on Android 14+ (or Android 12+ with S extension 7), and falls back to Android's default client on older phones.
 

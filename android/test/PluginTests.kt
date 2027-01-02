@@ -77,6 +77,8 @@ import plugin.place_android.LocationAnswer
 import plugin.http.Page
 import plugin.http.PageKind
 import plugin.http.Part
+import plugin.http.PrivatePage
+import plugin.http.PrivatePageKind
 import plugin.http.Send
 import plugin.http_android.HttpAnswer
 import plugin.http_android.LinesAnswer
@@ -4159,6 +4161,257 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             httpThread.join(1000)
             tlsThread.join(1000)
             dir.deleteRecursively()
+        }
+    },
+
+    "http_android post_json and request handle JSON POST, private bodies, field redaction and http_engine" to {
+        val script = Script(this)
+        val http = HttpAnswer(script.app)
+        val server = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        val seen = CopyOnWriteArrayList<Triple<String, Map<String, String>, ByteArray>>()
+        val alive = java.util.concurrent.atomic.AtomicBoolean(true)
+
+        fun readLine(input: java.io.InputStream): String {
+            val sb = StringBuilder()
+            while (true) {
+                val b = input.read()
+                if (b < 0) throw java.io.EOFException()
+                if (b == '\n'.code) return sb.toString().trimEnd('\r')
+                sb.append(b.toChar())
+            }
+        }
+
+        val httpThread = thread(isDaemon = true) {
+            while (alive.get()) {
+                val sock = runCatching { server.accept() }.getOrNull() ?: break
+                thread(isDaemon = true) {
+                    runCatching {
+                        sock.use { s ->
+                            val input = java.io.BufferedInputStream(s.getInputStream())
+                            val (method, path) = readLine(input).split(" ")
+                            val headers = LinkedHashMap<String, String>()
+                            while (true) {
+                                val line = readLine(input).ifEmpty { break }
+                                headers[line.substringBefore(':').lowercase()] = line.substringAfter(':').trim()
+                            }
+                            val len = headers["content-length"]?.toIntOrNull() ?: 0
+                            val body = ByteArray(len)
+                            var got = 0
+                            while (got < len) {
+                                val n = input.read(body, got, len - got)
+                                if (n < 0) break
+                                got += n
+                            }
+                            val actual = body.copyOf(got)
+                            seen += Triple("$method $path", headers, actual)
+                            val out = s.getOutputStream()
+                            fun reply(status: Int, data: ByteArray, extra: List<String> = emptyList()) {
+                                val head = (listOf("HTTP/1.1 $status OK", "Connection: close", "Content-Length: ${data.size}") + extra)
+                                    .joinToString("\r\n") + "\r\n\r\n"
+                                out.write(head.toByteArray())
+                                if (method != "HEAD") out.write(data)
+                                out.flush()
+                            }
+                            when {
+                                path.startsWith("/json") -> reply(
+                                    201,
+                                    "json:${headers["content-type"]}:${String(actual, Charsets.UTF_8)}:$path".toByteArray(Charsets.UTF_8),
+                                    listOf("Content-Type: text/plain; charset=utf-8"),
+                                )
+                                path == "/oauth" -> reply(
+                                    200,
+                                    """{"user":"ada","access_token":"tok-secret-1","nested":{"key":"deep-secret-2","keep":true},"empty":null}""".toByteArray(Charsets.UTF_8),
+                                    listOf("Content-Type: application/json", "Set-Cookie: sid=priv; Path=/"),
+                                )
+                                path == "/mail" -> reply(
+                                    200,
+                                    "Subject: OTP\nBody: 987654 — café".toByteArray(Charsets.UTF_8),
+                                    listOf("Content-Type: text/plain; charset=utf-8"),
+                                )
+                                path == "/html-error" -> reply(
+                                    500,
+                                    "<html>secret-leak-must-not-appear</html>".toByteArray(Charsets.UTF_8),
+                                    listOf("Content-Type: text/html"),
+                                )
+                                path == "/trailing" -> reply(
+                                    200,
+                                    """{"ok":true} trailing-secret""".toByteArray(Charsets.UTF_8),
+                                    listOf("Content-Type: application/json"),
+                                )
+                                path == "/verb" -> reply(
+                                    200,
+                                    "$method:${headers["content-type"] ?: "none"}:${String(actual, Charsets.UTF_8)}".toByteArray(Charsets.UTF_8),
+                                )
+                                else -> reply(404, "missing".toByteArray())
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val rawAnswers = LinkedBlockingQueue<PrivatePage>()
+        var rawCalls = 0L
+        val rawApp = App(activity.applicationContext).also { app ->
+            app.outlet = object : Outlet {
+                override fun answer(call: Long, results: List<Any?>) {
+                    check(results[0] == false) { "unexpected failure: $results" }
+                    val rec = results[4] as Record
+                    @Suppress("UNCHECKED_CAST")
+                    rawAnswers.put(
+                        PrivatePage(
+                            status = rec.fields[0] as Long,
+                            body = rec.fields[1] as String,
+                            secret_body = rec.fields[2] as String,
+                            secrets = rec.fields[3] as Map<String, String>,
+                            cookies = rec.fields[4] as String,
+                            url = rec.fields[5] as String,
+                        )
+                    )
+                }
+                override fun happened(event: String, inputs: List<Any?>) {}
+                override fun trouble(why: String) { error("trouble: $why") }
+            }
+        }
+        val rawHttp = HttpAnswer(rawApp)
+        fun requestPage(run: (Tries<PrivatePage>) -> Unit): PrivatePage {
+            rawApp.begins(++rawCalls)
+            run(Tries(rawCalls, rawApp, "test", false, PrivatePageKind))
+            return rawAnswers.poll(5000, TimeUnit.MILLISECONDS) ?: error("timed out waiting for PrivatePage")
+        }
+
+        try {
+            val base = "http://127.0.0.1:${server.localPort}"
+            for (useEngine in listOf(false, true)) {
+                val label = "http_engine=$useEngine"
+
+                // post_json sends UTF-8 JSON with Content-Type: application/json and query/headers.
+                seen.clear()
+                val jsonRes = script.ask(PageKind) {
+                    http.post_json(
+                        it,
+                        "$base/json",
+                        """{"msg":"café","n":1}""",
+                        "",
+                        15_000,
+                        30_000,
+                        5,
+                        8L shl 20,
+                        mapOf("X-Mode" to "json"),
+                        mapOf("v" to "2"),
+                        useEngine,
+                    )
+                }!!
+                same("""[json:application/json:{"msg":"café","n":1}:/json?v=2, 201, , $base/json]""", jsonRes, label)
+                same("POST /json?v=2", seen.single().first, label)
+
+                // request with private_body = true keeps body empty and delivers full UTF-8 body in secret_body.
+                val mail = requestPage {
+                    rawHttp.request(it, "$base/mail", "GET", "", "", "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), emptyMap(), true, emptyList(), useEngine)
+                }
+                same(200L, mail.status, label)
+                same("", mail.body, label)
+                same("Subject: OTP\nBody: 987654 — café", mail.secret_body, label)
+                same(emptyMap<String, String>(), mail.secrets, label)
+                same("$base/mail", mail.url, label)
+
+                // request with extract_private strips sensitive JSON paths before body reaches Drip.
+                val oauth = requestPage {
+                    rawHttp.request(
+                        it,
+                        "$base/oauth",
+                        " post ",
+                        """{"code":"abc"}""",
+                        "application/json",
+                        "",
+                        15_000,
+                        30_000,
+                        5,
+                        8L shl 20,
+                        emptyMap(),
+                        emptyMap(),
+                        false,
+                        listOf("access_token", "nested.key", "missing.path", "empty"),
+                        useEngine,
+                    )
+                }
+                same(200L, oauth.status, label)
+                same("", oauth.secret_body, label)
+                check("tok-secret-1" !in oauth.body && "deep-secret-2" !in oauth.body) { "$label leaked secret in body: ${oauth.body}" }
+                val redacted = org.json.JSONObject(oauth.body)
+                same("ada", redacted.getString("user"), label)
+                same(true, redacted.getJSONObject("nested").getBoolean("keep"), label)
+                check(!redacted.has("access_token") && !redacted.has("empty") && !redacted.getJSONObject("nested").has("key")) { "$label: ${oauth.body}" }
+                same(mapOf("access_token" to "tok-secret-1", "nested.key" to "deep-secret-2"), oauth.secrets, label)
+                check("sid\tpriv" in oauth.cookies) { "$label cookies: ${oauth.cookies}" }
+
+                // Both private_body = true and extract_private keep body empty while populating secret_body and secrets.
+                val both = requestPage {
+                    rawHttp.request(
+                        it,
+                        "$base/oauth",
+                        "GET",
+                        "",
+                        "",
+                        "",
+                        15_000,
+                        30_000,
+                        5,
+                        8L shl 20,
+                        emptyMap(),
+                        emptyMap(),
+                        true,
+                        listOf("access_token"),
+                        useEngine,
+                    )
+                }
+                same("", both.body, label)
+                check("tok-secret-1" in both.secret_body) { "$label secret_body missing" }
+                same(mapOf("access_token" to "tok-secret-1"), both.secrets, label)
+
+                // Non-JSON or trailing-garbage responses under extract_private yield empty public body (zero leak).
+                for (badPath in listOf("/html-error", "/trailing")) {
+                    val safe = requestPage {
+                        rawHttp.request(it, "$base$badPath", "GET", "", "", "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), emptyMap(), false, listOf("access_token"), useEngine)
+                    }
+                    same("", safe.body, "$label $badPath")
+                    same(emptyMap<String, String>(), safe.secrets, "$label $badPath")
+                }
+
+                // Custom HTTP methods: PATCH with body, DELETE without body, HEAD without body.
+                val patched = requestPage {
+                    rawHttp.request(it, "$base/verb", "PATCH", """{"k":1}""", "application/json", "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), emptyMap(), false, emptyList(), useEngine)
+                }
+                same("""PATCH:application/json:{"k":1}""", patched.body, label)
+
+                val deleted = requestPage {
+                    rawHttp.request(it, "$base/verb", "DELETE", "", "", "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), emptyMap(), false, emptyList(), useEngine)
+                }
+                check(deleted.body.startsWith("DELETE:") && deleted.body.endsWith(":")) { "$label: ${deleted.body}" }
+
+                seen.clear()
+                val headed = requestPage {
+                    rawHttp.request(it, "$base/verb", "HEAD", "ignored", "text/plain", "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), emptyMap(), false, emptyList(), useEngine)
+                }
+                same(200L, headed.status, label)
+                same("", headed.body, label)
+                same("HEAD /verb", seen.single().first, label)
+
+                // Invalid or unsupported method and invalid content_type fail cleanly before connecting.
+                same("failed 4 The request method isn't valid", script.ask(PrivatePageKind) {
+                    http.request(it, "$base/verb", "GET\r\nX", "", "", "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), emptyMap(), false, emptyList(), useEngine)
+                }, label)
+                same("failed 4 The request method isn't valid", script.ask(PrivatePageKind) {
+                    http.request(it, "$base/verb", "FOOBAR", "", "", "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), emptyMap(), false, emptyList(), useEngine)
+                }, label)
+                same("failed 4 The content type isn't valid", script.ask(PrivatePageKind) {
+                    http.request(it, "$base/verb", "POST", "hi", "text/plain\r\nX-Bad: 1", "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), emptyMap(), false, emptyList(), useEngine)
+                }, label)
+            }
+        } finally {
+            alive.set(false)
+            runCatching { server.close() }
+            httpThread.join(1000)
         }
     },
 

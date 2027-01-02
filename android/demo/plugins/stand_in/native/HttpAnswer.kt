@@ -8,6 +8,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import plugin.http.Http
 import plugin.http.Page
 import plugin.http.Part
+import plugin.http.PrivatePage
 import plugin.http.Send
 
 /** What a test can change, and what was asked. */
@@ -67,11 +68,52 @@ class HttpAnswer(@Suppress("unused") private val app: App) : Http {
         }
     }
 
+    override fun post_json(call: Tries<Page>, url: String, body: String, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long, headers: Map<String, String>, query: Map<String, String>, http_engine: Boolean) =
+        this.answer(call, "post_json", url) { said(body, 200, cookies) }
+
     override fun upload(call: Tries<Page>, url: String, files: List<Part>, form: Map<String, String>, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long, headers: Map<String, String>, limit: Long, query: Map<String, String>, file_count: Long, http_engine: Boolean) =
         this.answer(call, "upload", url) { said("uploaded ${files.size}", 200, cookies) }
 
     override fun put(call: Tries<Page>, url: String, file: Image, mime: String, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long, headers: Map<String, String>, limit: Long, query: Map<String, String>, http_engine: Boolean) =
         this.answer(call, "put", url) { said("put $mime", 200, cookies) }
+
+    override fun request(
+        call: Tries<PrivatePage>,
+        url: String,
+        method: String,
+        body: String,
+        content_type: String,
+        cookies: String,
+        connect: Long,
+        wait: Long,
+        redirects: Long,
+        answer: Long,
+        headers: Map<String, String>,
+        query: Map<String, String>,
+        private_body: Boolean,
+        extract_private: List<String>,
+        http_engine: Boolean,
+    ) {
+        val path = url.removePrefix("https://vtop.vitap.ac.in")
+        Vtop.asked += "request $path"
+        call.work {
+            Thread.sleep(Vtop.delay)
+            if (Vtop.online) {
+                call.done(
+                    PrivatePage(
+                        status = 200,
+                        body = if (private_body) "" else body,
+                        secret_body = if (private_body) body else "",
+                        secrets = emptyMap(),
+                        cookies = cookies,
+                        url = "",
+                    )
+                )
+            } else {
+                call.fail(Error.Offline)
+            }
+        }
+    }
 
     private fun said(body: String, status: Long, cookies: String) = Page(body, status, cookies, "")
 

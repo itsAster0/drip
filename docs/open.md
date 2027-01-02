@@ -81,6 +81,7 @@ Reading 1,000 records of 8 fields, 141 KB, on a cloud machine. The middle one of
 | `json.encode` | 1 ms |
 
 In a list of 1,000, a whole number takes 0.4 µs, a `num` 0.5 and one with 17 digits 2, and a `time` 1.3.
+Whole-number fields (`int`, `duration`, and millisecond `time`) also accept exact whole-number JSON floats and exponents such as `1.0`, `-0.0` and `1e2` when within 64-bit range, while rejecting fractional values (`1.5`) and overflow.
 
 Half of a pair such as `\ud83d\ude42` without the other one becomes `�`. No text can hold it, and some servers cut a text there: losing half an emoji is
 better than losing the page.

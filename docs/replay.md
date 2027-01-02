@@ -147,7 +147,9 @@ A replay puts something in place of what is hidden: `"hidden"`, 0, `false` or an
 write it into the file. A tap that is hidden does nothing in the replay until a part is written there.
 
 What isn't `private` is in the file, such as the name in an answer. So a type that holds a password or a session has to say `private`, as for
-[`log`](native.md#the-log-and-bugs) and the files of `saved`. What Android gives a script over the [bridge](os.md) is `.Words` for the build, so a script that asks for a
+[`log`](native.md#the-log-and-bugs) and the files of `saved`. For HTTP replies that carry OAuth tokens, mail bodies or one-time keys, use
+[`Http.request`](native.md#headers-forms-in-parts-and-where-an-answer-came-from) with `private_body: true` or `extract_private: [...]`: `secret_body` and `secrets`
+on `PrivatePage` are `private` and recorded as `hidden`. What Android gives a script over the [bridge](os.md) is `.Words` for the build, so a script that asks for a
 secret has to ask with `os.hide(..)`. Then it's `.Secret`, and hidden.
 
 ## Where it is, and what it costs
