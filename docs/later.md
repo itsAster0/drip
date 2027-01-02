@@ -6,10 +6,8 @@ Everything that isn't built yet lives in one list here, in the order we'd take i
 
 ### A. Current wave and shipping
 
-- [ ] `slip(..)` staying where the finger leaves it (`stay: true`)
-- [ ] Deploy the fresh `drip-server` for VIT-AP Mate on Railway and re-send its local releases
-- [ ] Open the new dashboard in a real browser, and test `webhook`, `logins_at` and `looks_at` against a real Convex deployment
-- [ ] Build the new VIT-AP Mate APK
+- [x] `slip(..)` staying where the finger leaves it (`stay: true`)
+- [ ] Push current wave to `main` and hand off Mate server deploy, browser dashboard + Convex check, and Mate APK to `vitap-mate-drip`
 - [ ] Clean up finished worktrees and idle build machines
 
 ### B. New items from VIT-AP Mate

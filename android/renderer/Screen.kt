@@ -355,7 +355,12 @@ internal class Screen(
                 (shaders ?: Shaders().also { shaders = it }).swapPaints(list)
                 reshader(root)
             }
-            SLIP -> (view as BoxPart).slip(change.value as Float, change.a, change.flag)
+            SLIP -> (view as BoxPart).slip(
+                change.value as Float,
+                change.a,
+                first = change.b and 1 != 0,
+                stay = change.b and 2 != 0,
+            )
             OUTLINE -> (view as BoxPart).outline(change.value as OutlineSteps?)
             EVENT -> told(change.a).go(change.value as Float)
             LIGHT -> light(change.a and 1 != 0, change.a and 2 != 0)

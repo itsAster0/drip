@@ -218,6 +218,8 @@ pub(super) struct Slip {
     shows: bool,
     /// Takes the finger's vertical way before the scroll moves, in both directions.
     pub first: bool,
+    /// Stays where the finger leaves it, and comes back only at the top of a page or with `show`.
+    pub stay: bool,
 }
 
 #[derive(Default)]
@@ -234,6 +236,7 @@ pub(super) struct Moves {
     pub marks_sent: Vec<(i32, bool)>,
     pub slip_sent: f32,
     pub slip_first_sent: bool,
+    pub slip_stay_sent: bool,
 }
 
 impl Moves {
@@ -244,6 +247,7 @@ impl Moves {
         self.marks_sent.clear();
         self.slip_sent = 0.0;
         self.slip_first_sent = false;
+        self.slip_stay_sent = false;
     }
 }
 
@@ -355,13 +359,15 @@ impl Tree {
     }
 
     /// Lets a bar go away by up to so many pixels with the upright scrolls in this box, or with 0 no more. What follows it runs along
-    /// [`Along::Slip`]. `away` is where a new one begins. With `first`, the bar takes the finger's way before the scroll moves.
+    /// [`Along::Slip`]. `away` is where a new one begins. With `first`, the bar takes the finger's way before the scroll moves. With
+    /// `stay`, it rests where the finger leaves it instead of going to an end.
     pub fn set_slip(
         &mut self,
         id: Id,
         height: f32,
         away: bool,
         first: bool,
+        stay: bool,
     ) -> Result<(), Refused> {
         let n = self.known(id)?;
         if id == WINDOW || matches!(self.nodes[n].kind, None | Some(Kind::Scroll { .. })) {
@@ -374,6 +380,7 @@ impl Tree {
             }
             moves.slip.height = height;
             moves.slip.first = first && height > 0.0;
+            moves.slip.stay = stay && height > 0.0;
         };
         if self.moves(n, height > 0.0, change) {
             self.shown_or_not(id);
@@ -565,9 +572,14 @@ impl Tree {
                 away,
                 shows,
                 first,
+                stay,
             } = moves.slip;
             let is_new = moves.slip_sent == 0.0;
-            if height != moves.slip_sent || first != moves.slip_first_sent || shows && !is_new {
+            if height != moves.slip_sent
+                || first != moves.slip_first_sent
+                || stay != moves.slip_stay_sent
+                || shows && !is_new
+            {
                 start(out, change::SLIP, id);
                 height.put(out);
                 // Otherwise it stays where the renderer has it.
@@ -579,9 +591,11 @@ impl Tree {
                     0
                 };
                 to.put(out);
-                first.put(out);
+                let flags = u8::from(first) | (u8::from(stay) << 1);
+                flags.put(out);
                 moves.slip_sent = height;
                 moves.slip_first_sent = first;
+                moves.slip_stay_sent = stay;
             }
             moves.slip.shows = false;
             moves.slip.away &= height > 0.0;

@@ -62,14 +62,20 @@ private class Finger(val world: World, page: ScrollPart) {
         world.down(x, y)
     }
 
-    fun go(units: Int): Finger {
+    fun go(units: Int, rest: Boolean = true): Finger {
         // The page only goes along after the slop.
         val way = (units * world.unit()).roundToInt() + if (began) 0 else if (units > 0) slop else -slop
         began = true
-        world.move(x, y, x, y - way)
+        world.move(x, y, x, y - way, rest = rest)
         y -= way
         world.settle()
         return this
+    }
+
+    /** Holds still long enough that a lift doesn't fling what the finger dragged. */
+    fun still() = apply {
+        world.move(x, y, x, y, steps = 20, rest = false)
+        world.settle()
     }
 
     fun up() = world.up(x, y).also { world.settle() }
@@ -336,5 +342,79 @@ internal val slipTests: List<Pair<String, World.() -> Unit>> = listOf(
             info.flags = before
             automation.serviceInfo = info
         }
+    },
+
+    "slips: a staying bar rests where the finger leaves it" to {
+        press("Stay")
+        val page = page("Line 1")
+        finger(page).run {
+            go(30, rest = false)
+            val at = slipped()
+            check(at in 25f..35f) { "before the finger lifted it was at $at" }
+            still()
+            up()
+            rests(at, "a staying bar")
+        }
+    },
+
+    "slips: a staying first bar rests partway and returns at the top" to {
+        press("Stay")
+        press("First")
+        val owner = main { renderer.view.parts().filterIsInstance<BoxPart>().first { it.slip != null } }
+        until("stay and first") { owner.slip?.stay == true && owner.slip?.first == true }
+        val page = page("Line 1")
+        val finger = finger(page)
+        finger.go(200, rest = false)
+        finger.still()
+        finger.up()
+        rests(74f, "hidden before scrolling back")
+        val scrolled = main { page.scrollY }
+        check(scrolled > 30 * unit()) { "the page only went to $scrolled" }
+        finger(page).run {
+            go(-30, rest = false)
+            val partway = slipped()
+            check(partway > 5f && partway < 69f) { "dragging back put the bar at $partway" }
+            still()
+            up()
+            rests(partway, "partway back")
+        }
+        same(scrolled, main { page.scrollY }, "the page stayed while the bar came back")
+        finger(page).run {
+            go(-300, rest = false)
+            still()
+            up()
+        }
+        rests(0f, "at the top")
+        same(0, main { page.scrollY }, "the page at the top")
+    },
+
+    "slips: show brings a staying bar back to zero" to {
+        press("Stay")
+        val page = page("Line 1")
+        val finger = finger(page)
+        finger.go(30, rest = false)
+        val at = slipped()
+        check(at in 25f..35f) { "before the finger lifted it was at $at" }
+        finger.still()
+        finger.up()
+        rests(at, "before a show")
+        press("Show")
+        rests(0f, "after a show")
+    },
+
+    "slips: a bar that doesn't stay still snaps to the nearer end" to {
+        val page = page("Line 1")
+        finger(page).run {
+            go(30, rest = false)
+            still()
+            up()
+        }
+        rests(0f, "below the half")
+        finger(page).run {
+            go(44, rest = false)
+            still()
+            up()
+        }
+        rests(74f, "above the half")
     },
 )

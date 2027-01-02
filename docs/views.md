@@ -933,7 +933,7 @@ pub behavior Sheet(closed: () -> nil) {
 | `again: count` | For both: it runs once more when this number is another one. Without it, it runs when the part comes |
 | `scrolled()`, `scroll.follow(points)` | A track over how far a `list`, `scroll` or `pager` with `scroll: scroll` is scrolled. While nothing uses that `scrolled()` for scrolling, the track reads 0. For a `pager`, points are in percent of a page (100 is one page) across all pages, guarded by `has pager.scroll` |
 | `drag.follow(points)`, `move_x: drag.x`, `move_y: drag.y` | A track over how far the finger went, and the way of the finger itself |
-| `slip(74)`, `slip(74, first: true)`, `move_y: away.y`, `away.follow(points)` | How far [a bar went along](#a-bar-that-goes-along) with the scrolls next to it. With `first: true` (`has slip.first`), the bar takes the finger and fling before the scroll moves in both directions |
+| `slip(74)`, `slip(74, first: true)`, `slip(74, stay: true)`, `move_y: away.y`, `away.follow(points)` | How far [a bar went along](#a-bar-that-goes-along) with the scrolls next to it. With `first: true` (`has slip.first`), the bar takes the finger and fling before the scroll moves in both directions. With `stay: true` (`has slip.stay`), it rests where the finger leaves it until the top of a page or `away.show()` |
 | `Sensors.roll.follow(points)` | A track over the number that [an event of a plugin](#what-moves-with-the-phone) brings |
 | `place: if busy { 72 } else { 0 }` | For a `drag` with `rest`: the place in `rest` where the script wants it (or the closest one when none is equal). Default `nil` starts at the first place in `rest`. Another place goes there. After a finger, it goes back there when the block of `on drag.end` is over, as a field shows its `value` again |
 | `rest: [0, .Part(0.5), .Part(1)]` | The renderer takes the next place in the way of the finger, moves there with a spring and tells which (in units). Plain numbers are units and `.Part(..)` is a part of the part's own size along the drag, updated when the size changes. Not used with `.Both` (a compile-time mistake when `way` is `.Both`, and ignored otherwise). `has drag.part` guards `.Part(..)` |
@@ -1175,14 +1175,17 @@ screen Shop() {
 - **Only what the user moves counts**, as for `turned`. `where.show`, a page that comes back where it was, and content that gets another size move nothing.
 - **At rest it's away or there, never in between.** Once the finger is up and nothing flies, a spring brings it to the end that is closer. A finger that
   rests on the page starts none, and a new scroll takes it along from where it is. With "remove animations" it follows the finger all the same, and jumps to its end.
+  With `stay: true` (`has slip.stay`), it stays where the finger leaves it instead of going to an end, and comes back only at the top of a page or with `away.show()`.
+  It counts as away past half its height.
 - **At the top of a page it's there**, and also on a page that is too short to scroll or has no scroll. This counts for the page that moved last or that comes, so nobody can lose the bar.
 - **`away.show()`** in an event brings it back, such as the one that changes the tab. As for `where.show`, nothing happens after a bug or `else undo`, and
   an `on change(tab)` can't do it, since that one only hears of a change and makes none.
 - **Away, it takes no taps.** What moved gets them at its new place, and what has only faded to 0 gets none. While somebody feels their way over
   the screen with a screen reader, it stays. The focus of a keyboard that goes into it brings it back.
-- It's away again after another screen, and after a redraw. When the height changes, one that is all the way away stays so.
+- It's away again after another screen, and after a redraw. When the height changes, one that is all the way away stays so, and one in between stays
+  clamped to the new height.
 - **It fits wherever the tracks of `drag` and `scrolled()` do**, also as a number of a shader. No script and no engine runs in a frame.
-- `has slip` says whether the build that a user has can do it.
+- `has slip` says whether the build that a user has can do it, and `has slip.first` and `has slip.stay` say whether it has those options.
 
 | Decision | Reason |
 |---|---|

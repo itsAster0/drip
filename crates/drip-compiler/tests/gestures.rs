@@ -2,7 +2,7 @@
 
 use drip_code::Bug;
 use drip_code::border::{APP, Interpreter};
-use drip_compiler::{Source, build_to_run, check};
+use drip_compiler::{Source, build_for_caps, build_to_run, check};
 use drip_engine::layout::{Along, Changes, hears};
 use drip_engine::live::{End, Live, Out, Outside};
 use drip_engine::window::{Letters, Window};
@@ -656,4 +656,75 @@ fn a_slip_belongs_into_a_view() {
         Ok(built) => format!("{:?}", built.runs[0].func.as_ref().err()),
     };
     assert!(said.contains("A `slip` can't run here"), "{said}");
+}
+
+const STAYING: &str = r#"
+state staying = false
+screen Home() {
+  let away = slip(74, stay: staying)
+  button("Stay") { staying = !staying }
+  scroll(height: 300) { box(height: 5000) { text("Rest") } }
+  box(move_y: away.y) { text("Bar") }
+}
+fn main() { go(Home()) }
+"#;
+
+#[test]
+fn a_slip_passes_stay_to_the_engine() {
+    let mut phone = Phone::new(STAYING);
+    let stay = |phone: &Phone| {
+        let node = phone
+            .window
+            .screen
+            .nodes
+            .values()
+            .find(|it| it.slip == 74.0)
+            .unwrap();
+        (node.slip_first, node.slip_stay)
+    };
+    assert_eq!(stay(&phone), (false, false));
+    phone.press("Stay");
+    assert_eq!(stay(&phone), (false, true));
+    phone.press("Stay");
+    assert_eq!(stay(&phone), (false, false));
+}
+
+#[test]
+fn has_slip_stay_guard_picks_the_branch() {
+    let text = r#"
+screen Home() {
+  let away = if has slip.stay { slip(74, stay: true) } else { slip(74) }
+  text(if has slip.stay { "with stay" } else { "without stay" })
+  scroll(height: 300) { box(height: 5000) { text("Rest") } }
+  box(move_y: away.y) { text("Bar") }
+}
+fn main() { go(Home()) }
+"#;
+    let sources = [Source {
+        name: "main",
+        text,
+        plugin: false,
+    }];
+    let checked = check(&sources);
+    assert!(checked.errors.is_empty(), "{:?}", checked.errors);
+    let app = checked.app.unwrap();
+    let main = app
+        .decls
+        .iter()
+        .position(|decl| decl.name == "main")
+        .unwrap();
+    let has_stay = |cap: &str| cap == "slip.stay";
+    let lacking_stay = |_: &str| false;
+    let with = build_for_caps(&app, &[main], &|_, _| true, &|_| true, &has_stay).unwrap();
+    let without = build_for_caps(&app, &[main], &|_, _| true, &|_| true, &lacking_stay).unwrap();
+    assert!(with.module.texts.iter().any(|it| it == "with stay"));
+    assert!(
+        !with.module.texts.iter().any(|it| it == "without stay"),
+        "the old branch went out"
+    );
+    assert!(without.module.texts.iter().any(|it| it == "without stay"));
+    assert!(
+        !without.module.texts.iter().any(|it| it == "with stay"),
+        "the new branch went out"
+    );
 }

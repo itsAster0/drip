@@ -4,7 +4,7 @@
 use super::*;
 use drip_code::told::{
     SITE, drag, on_change, on_drag, on_every, on_first, on_open, on_past, on_sent, on_turned,
-    track, wears, when as when_bit,
+    slip as slip_told, track, wears, when as when_bit,
 };
 use drip_code::views::number_of;
 
@@ -126,14 +126,37 @@ impl<'t> Lower<'t> {
         }
         let path = self.types.path(self.f.code.owner);
         let number = number_of(&format!("{path} slip {span:?}")) & 0x7fff_ffff | 1;
-        let mut from = vec![self.own_site("slip"), self.int(number)];
+        let mut inputs = vec![
+            (SITE, Say::Slot(self.own_site("slip"))),
+            (slip_told::NUMBER, Say::Slot(self.int(number))),
+        ];
+        let add = |at: u16, slots: Vec<Slot>, inputs: &mut Vec<(u16, Say)>| {
+            for (at, slot) in (at..).zip(slots) {
+                inputs.push((at, Say::Slot(slot)));
+            }
+        };
         if let Some(Some(height)) = call.inputs.first() {
-            from.extend(self.expr_as(height, &Type::Num));
+            add(
+                slip_told::HEIGHT,
+                self.expr_as(height, &Type::Num),
+                &mut inputs,
+            );
         }
         if let Some(Some(first)) = call.inputs.get(1) {
-            from.extend(self.expr_as(first, &Type::Bool));
+            add(
+                slip_told::FIRST,
+                self.expr_as(first, &Type::Bool),
+                &mut inputs,
+            );
         }
-        self.tell("draw.slip", from, vec![]);
+        if let Some(Some(stay)) = call.inputs.get(2) {
+            add(
+                slip_told::STAY,
+                self.expr_as(stay, &Type::Bool),
+                &mut inputs,
+            );
+        }
+        self.tell_at("draw.slip", inputs, vec![]);
         let number = vec![self.int(number)];
         (self.call_language("slip_as", &[], number, &ty), ty)
     }
