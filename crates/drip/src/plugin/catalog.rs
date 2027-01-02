@@ -194,6 +194,13 @@ const SPECS: &[Spec] = &[
         notes: &[],
     },
     Spec {
+        name: "pdf",
+        about: "Write multi-page PDF documents from pictures",
+        deps: &[],
+        extras: &[],
+        notes: &[],
+    },
+    Spec {
         name: "pick",
         about: "Choose photos or a file with the system picker",
         deps: &[],

@@ -82,6 +82,7 @@ fn list_add_dependencies_requirements_and_status() {
         "table",
         "background",
         "outbox",
+        "pdf",
         "switches",
         "counts",
         "place",
