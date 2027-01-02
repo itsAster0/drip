@@ -2593,6 +2593,24 @@ fn as_array(value: &Json) -> &[Json] {
 }
 
 #[test]
+fn a_login_without_the_history_still_sees_the_channels() {
+    let place = Place::sample("no-history", &[&drip_server_sample::logins]);
+    let ann = place.with_login("Ann");
+    ann.good(SEND);
+    let hash = drip_engine::release::sha256(b"only-looks");
+    let file = place.folder.join("home/logins");
+    let all = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, format!("{all}ben {hash} may state\n")).unwrap();
+    ann.write(".keys/login", "ben:only-looks");
+    let (ok, out, err) = ann.drip_split(&["channel", "app.drip", "--json"]);
+    assert!(ok, "{err}");
+    let value = json_object(&out);
+    assert_eq!(as_array(field(&value, "channels")).len(), 1);
+    assert!(matches!(field(&value, "changes"), Json::Null));
+    assert!(!err.contains("The last changes"), "{err}");
+}
+
+#[test]
 fn channel_json_has_named_fields_for_reading_and_changing() {
     let place = Place::new("json-channel");
     let ann = place.with_login("Ann");

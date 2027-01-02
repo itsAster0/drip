@@ -80,10 +80,14 @@ fn channel(asked: &cli::Channel) -> Result<Answer> {
     }
     let now_s = now();
     let Some(name) = &asked.channel else {
-        let changes = server.changes(None, SHOWN)?;
+        // A login may see an app without seeing who changed what.
+        let changes = match server.changes(None, SHOWN) {
+            Err(no) if no.status == Some(403) => None,
+            other => Some(other?),
+        };
         let rules = stop_bad_rules(&server, state)?;
-        let text = shown(&book, &kept, now_s, &zone, &changes, &rules);
-        let json = shown_json(&book, &kept, &changes);
+        let text = shown(&book, &kept, now_s, &zone, changes.as_deref(), &rules);
+        let json = shown_json(&book, &kept, changes.as_deref());
         return Ok(Answer { text, json });
     };
     let shares = |text: &Option<String>| match text {
@@ -399,7 +403,7 @@ fn channel_json(state: &State, name: &str, channel: &drip_server::Channel) -> St
     ])
 }
 
-fn shown_json(book: &Book, kept: &Kept, changes: &[ChangeItem]) -> String {
+fn shown_json(book: &Book, kept: &Kept, changes: Option<&[ChangeItem]>) -> String {
     let state = &book.state;
     let channels: Vec<String> = state
         .channels
@@ -425,14 +429,14 @@ fn shown_json(book: &Book, kept: &Kept, changes: &[ChangeItem]) -> String {
         ),
     ]);
     let _ = kept;
-    let changes = changes.iter().map(change_json);
+    let changes = changes.map(|all| crate::json::list(all.iter().map(change_json)));
     good(&[
         ("channels", crate::json::list(channels.into_iter())),
         ("previews", crate::json::list(previews.into_iter())),
         ("default", default),
         ("releases", state.slips.len().to_string()),
         ("module_bytes", state.room.to_string()),
-        ("changes", crate::json::list(changes)),
+        ("changes", changes.unwrap_or_else(|| "null".into())),
     ])
 }
 
@@ -496,7 +500,7 @@ fn shown(
     kept: &Kept,
     at: u64,
     zone: &LocalZone,
-    changes: &[ChangeItem],
+    changes: Option<&[ChangeItem]>,
     rules: &BTreeMap<String, StopBad>,
 ) -> String {
     let state = &book.state;
@@ -552,11 +556,14 @@ fn shown(
     let releases = state.slips.len();
     let end = if releases == 1 { "" } else { "s" };
     out += &format!(
-        "{}\n{releases} release{end}, {} of modules\nThe last changes:\n",
+        "{}\n{releases} release{end}, {} of modules\n",
         new_ones(state),
         room(state.room)
     );
-    for item in changes {
+    if changes.is_some() {
+        out += "The last changes:\n";
+    }
+    for item in changes.unwrap_or_default() {
         out += &format!(
             "  {}: {} {}\n",
             when(item.at),

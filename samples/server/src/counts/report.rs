@@ -106,10 +106,11 @@ impl Report {
         let mut days: BTreeMap<String, Union> = BTreeMap::new();
         let mut months: BTreeMap<String, Union> = BTreeMap::new();
         let mut recent_day: Option<String> = None;
-        for (date, _, _) in self.entries.keys() {
-            if recent_day
-                .as_deref()
-                .is_none_or(|last| date.as_str() > last)
+        for (date, _, channel) in self.entries.keys() {
+            if allowed(channel)
+                && recent_day
+                    .as_deref()
+                    .is_none_or(|last| date.as_str() > last)
             {
                 recent_day = Some(date.clone());
             }

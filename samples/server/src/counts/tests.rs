@@ -368,6 +368,13 @@ fn report_joins_days_and_leaves_out_a_damaged_day() {
     let limited = String::from_utf8(report.json("in.a", |channel| channel == "beta")).unwrap();
     assert!(!limited.contains("\"channel\":\"main\""), "{limited}");
     assert!(!limited.contains("\"starts\":4"), "{limited}");
+    // The newest day is the newest one that this login may see.
+    let mut two = counts.report("in.a", now, now / DAY - 7).unwrap();
+    let (key, entry) = two.entries.iter().next().unwrap();
+    let (release, entry) = (key.1, entry.clone());
+    (two.entries).insert(("2026-12-26".into(), release, "secret".into()), entry);
+    let seen = String::from_utf8(two.json("in.a", |channel| channel == "main")).unwrap();
+    assert!(seen.contains("\"share\":100"), "{seen}");
     let other = counts.report("in.b", now, now / DAY - 7).unwrap();
     assert_eq!(other.damaged.len(), 0);
     assert!(
