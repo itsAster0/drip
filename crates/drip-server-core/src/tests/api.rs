@@ -249,6 +249,40 @@ fn why(reply: Reply, status: u16) -> String {
 }
 
 #[test]
+fn state_json_round_trips_through_the_same_reader() {
+    let temp = Temp::new("state-json");
+    let keep = with_releases(&temp.0, 2);
+    let original = state(&keep);
+    let json = original.json();
+    let parsed = State::from_json(&json).expect("the state reads back");
+    assert_eq!(parsed, original);
+    assert_eq!(parsed.json(), json);
+    assert!(parsed.newest_signed().is_some());
+    let mut broken = json;
+    let Json::Object(fields) = &mut broken else {
+        unreachable!()
+    };
+    let Some(Json::Object(slips)) = fields.get_mut("slips") else {
+        panic!("missing slips")
+    };
+    let Some(Json::Object(first)) = slips.values_mut().next() else {
+        panic!("missing slip")
+    };
+    let Some(Json::Text(signature)) = first.get_mut("signature") else {
+        panic!("missing signature")
+    };
+    signature.replace_range(
+        ..2,
+        if signature.starts_with("00") {
+            "ff"
+        } else {
+            "00"
+        },
+    );
+    assert!(State::from_json(&broken).is_none());
+}
+
+#[test]
 fn callers_can_correct_a_bad_request_without_seeing_credentials_or_disk_paths() {
     let temp = Temp::new("why");
     let keep = with_releases(&temp.0, 1);
@@ -289,6 +323,98 @@ fn callers_can_correct_a_bad_request_without_seeing_credentials_or_disk_paths() 
     let reply = send("POST /v1/parts/in.example", read.as_bytes());
     assert_eq!(reply.status, 500);
     assert_eq!(reply.body, br#"{"error":"Server Error"}"#);
+}
+
+#[test]
+fn change_try_answers_like_state_and_refuses_like_change_without_writing() {
+    let temp = Temp::new("try-change");
+    let server = open(&temp.0);
+    // A fresh app: register it so state has a revision.
+    let dev = developer("Ann");
+    let keys = format!(
+        r#"{{"turn":0,"first":"{}","second":"{}"}}"#,
+        hex(&dev.key.public),
+        hex(&dev.second)
+    );
+    let call = |path: &str, body: &[u8]| call(server.address, path, "owner", body);
+    assert_eq!(
+        call("POST /v1/register/in.example", keys.as_bytes()).status,
+        200
+    );
+    let state = call("GET /v1/state/in.example", b"");
+    assert_eq!(state.status, 200);
+    let state_json = Json::read(&state.body).unwrap();
+    let Some(Json::Number(seen)) = field(&state_json, "seen") else {
+        panic!()
+    };
+    let seen = *seen;
+    let before = state.body.clone();
+    let log_before = keeper(&temp.0).book(APP).unwrap().count();
+    let change = "POST /v1/change/in.example";
+    let body = format!(r#"{{"seen":{seen},"channel":"beta","command":"create","try":true}}"#);
+    let reply = call(change, body.as_bytes());
+    assert_eq!(reply.status, 200);
+    let Some(Json::Object(fields)) = Json::read(&reply.body) else {
+        panic!()
+    };
+    assert_eq!(fields.get("seen"), Some(&Json::Number(seen)));
+    assert_eq!(fields.get("now"), field(&state_json, "now"));
+    assert_eq!(fields.get("published"), field(&state_json, "published"));
+    assert!(
+        matches!(fields.get("state"), Some(Json::Object(state)) if state.get("channels").is_some_and(|it| matches!(it, Json::Object(channels) if channels.contains_key("beta"))))
+    );
+    assert_eq!(call("GET /v1/state/in.example", b"").body, before);
+    assert_eq!(keeper(&temp.0).book(APP).unwrap().count(), log_before);
+
+    // The same refusals with and without try, and no log entry either way.
+    for body in [
+        format!(r#"{{"seen":{seen},"channel":"main","command":"create"}}"#),
+        format!(r#"{{"seen":{seen},"channel":"main","command":"create","try":true}}"#),
+    ] {
+        let reply = call(change, body.as_bytes());
+        assert_eq!(reply.status, 422);
+        assert_eq!(why(reply, 422), "There is a channel `main` already");
+    }
+    let stale = seen - 1;
+    let plain = why(
+        call(
+            change,
+            format!(r#"{{"seen":{stale},"channel":"beta","command":"create"}}"#).as_bytes(),
+        ),
+        409,
+    );
+    let trying = why(
+        call(
+            change,
+            format!(r#"{{"seen":{stale},"channel":"beta","command":"create","try":true}}"#)
+                .as_bytes(),
+        ),
+        409,
+    );
+    assert_eq!(plain, trying);
+    for value in ["null", "\"yes\"", "1", "[]", "{}"] {
+        let body =
+            format!(r#"{{"seen":{seen},"channel":"beta","command":"create","try":{value}}}"#);
+        let reply = call(change, body.as_bytes());
+        assert_eq!(reply.status, 400, "{value}");
+        assert!(why(reply, 400).contains("try"), "{value}");
+    }
+    let body =
+        format!(r#"{{"seen":{seen},"channel":"beta","command":"create","try":true,"extra":1}}"#);
+    assert_eq!(call(change, body.as_bytes()).status, 400);
+    assert_eq!(keeper(&temp.0).book(APP).unwrap().count(), log_before);
+    assert_eq!(call("GET /v1/state/in.example", b"").body, before);
+
+    // Without try it writes once and gives a receipt.
+    let body = format!(r#"{{"seen":{seen},"channel":"beta","command":"create","try":false}}"#);
+    let reply = call(change, body.as_bytes());
+    assert_eq!(reply.status, 200);
+    let Some(Json::Object(fields)) = Json::read(&reply.body) else {
+        panic!()
+    };
+    assert_eq!(fields.get("seen"), Some(&Json::Number(seen + 1)));
+    assert_eq!(fields.get("late"), Some(&Json::Bool(false)));
+    assert_eq!(keeper(&temp.0).book(APP).unwrap().count(), log_before + 1);
 }
 
 #[test]

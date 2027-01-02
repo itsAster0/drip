@@ -47,6 +47,6 @@ These answers cover **only** what the `counts` plugin sends. Include any other d
 | Purpose of collected data | App functionality, Analytics | App functionality, Analytics | App functionality, Analytics |
 | Optional vs required (`ask: false`, no toggle) | Required | Required | Required |
 | Optional vs required (`ask: true` or toggle via `Counts.allow`) | **Optional** (user can choose) | **Optional** (user can choose) | **Optional** (user can choose) |
-| Data deletion | Local unsent queue cleared by `Counts.allow(false)` or uninstall; server keeps only aggregated totals (default 90 days, no user profile) | Same, plus `Counts.allow(false)` or uninstall/clear data deletes local salt and Keystore key immediately | Same, plus `Counts.allow(false)` or uninstall/clear data deletes local salt and Keystore key immediately |
+| Data deletion | Local unsent queue cleared by `Counts.allow(false)` or uninstall; server keeps only aggregated totals (90 days, no user profile) | Same, plus `Counts.allow(false)` or uninstall/clear data deletes local salt and Keystore key immediately | Same, plus `Counts.allow(false)` or uninstall/clear data deletes local salt and Keystore key immediately |
 
 > **Reminder:** if you set `ask: false` with `phones: .Month` or `.Always` and provide no opt-out toggle, mark the collected types as **Required**, and check whether local consent laws require `ask: true` before sending.

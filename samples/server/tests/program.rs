@@ -32,7 +32,7 @@ fn temp(name: &str) -> Home {
 }
 
 fn program() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_drip-server-sample"))
+    Command::new(env!("CARGO_BIN_EXE_drip-server"))
 }
 
 fn start(home: &Path, stderr_pipe: bool) -> (Child, String, Option<Arc<Mutex<String>>>) {
@@ -299,7 +299,7 @@ fn prune_cli_try_prompts_and_yes_and_check_names_damage() {
         .as_secs()
         - 60 * 86_400;
     build_store(&home, old_time);
-    let bin = env!("CARGO_BIN_EXE_drip-server-sample");
+    let bin = env!("CARGO_BIN_EXE_drip-server");
     let run = |args: &[&str]| Command::new(bin).args(args).output().unwrap();
     let at = home.to_str().unwrap();
     let files_dir = home.join("store/files");

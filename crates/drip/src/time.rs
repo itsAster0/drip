@@ -1,136 +1,16 @@
-//! Moments (`--at`), working hours for steps (`--steps`), and the local time zone of a developer's computer.
-//! Pure standard Rust (no external crates, no `unsafe`): reads RFC 8536 TZif files (`/etc/localtime` or `$TZ`)
-//! on Unix, and stores fixed UTC offsets in the server log so replay is deterministic everywhere.
+//! Moments (`--at`) and the local time zone of a developer's computer. The core has no time
+//! zones; this reads the developer's TZif (`/etc/localtime` or `$TZ`) without `unsafe`.
 
-use std::fmt;
 use std::fs;
 use std::path::Path;
 
 use drip_release::when;
 
-const DAY_NAMES: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const MIN_OFFSET: i16 = -12 * 60;
 const MAX_OFFSET: i16 = 14 * 60;
 
-/// When automatic steps of a plan may run: e.g. `mon-fri 9-17 +05:30` or `mon-fri 9-17 UTC`.
-/// Fixed UTC offset so the log replays identically on every server, container and developer computer.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Hours {
-    /// Bit 0 = mon .. bit 6 = sun. Never 0.
-    pub days: u8,
-    /// Inclusive start hour, 0..24.
-    pub start: u8,
-    /// Exclusive end hour, 1..=24, strictly greater than `start`.
-    pub end: u8,
-    /// Fixed UTC offset in minutes (-720..=840).
-    pub offset: i16,
-}
-
-impl Hours {
-    /// Parses user input (`mon-fri 9-17`, `9-17 +05:30`, `mon,wed,fri 8-18 UTC`, or `any`/empty -> `None`).
-    /// When no offset is written, uses `default_offset` (in minutes).
-    pub fn read(text: &str, default_offset: i16) -> Result<Option<Self>, String> {
-        let trimmed = text.trim();
-        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("any") {
-            return Ok(None);
-        }
-        let wrong = || {
-            format!(
-                "`{text}` isn't a step window. Write it as `mon-fri 9-17`, `mon-fri 9-17 +05:30`, `9-17 UTC` or `any`"
-            )
-        };
-        let mut parts: Vec<&str> = trimmed.split_whitespace().collect();
-        if parts.is_empty() || parts.len() > 3 {
-            return Err(wrong());
-        }
-        let offset = if parts.len() >= 2 && looks_like_offset(parts[parts.len() - 1]) {
-            let tok = parts.pop().unwrap();
-            parse_offset(tok).ok_or_else(wrong)?
-        } else {
-            if !(MIN_OFFSET..=MAX_OFFSET).contains(&default_offset) {
-                return Err(
-                    "Your time zone offset is outside -12:00 to +14:00. Write an explicit offset such as `+08:00`"
-                        .into(),
-                );
-            }
-            default_offset
-        };
-        let (days, hours) = match parts.as_slice() {
-            [hours] => (0x7f, *hours),
-            [days, hours] => (parse_days(days).ok_or_else(wrong)?, *hours),
-            _ => return Err(wrong()),
-        };
-        let (start, end) = parse_hour_range(hours).ok_or_else(wrong)?;
-        Ok(Some(Hours {
-            days,
-            start,
-            end,
-            offset,
-        }))
-    }
-
-    /// Strict canonical decoder for the server log. Always requires an explicit offset and canonical form.
-    pub fn decode(text: &str) -> Option<Self> {
-        let parts: Vec<&str> = text.split(' ').collect();
-        let [days, hours, offset] = parts.as_slice() else {
-            return None;
-        };
-        let out = Hours {
-            days: parse_days(days)?,
-            start: parse_hour_range(hours)?.0,
-            end: parse_hour_range(hours)?.1,
-            offset: parse_offset(offset)?,
-        };
-        (out.to_string() == text).then_some(out)
-    }
-
-    /// Whether `utc` (seconds since 1970) falls inside these days and hours.
-    pub fn allows(&self, utc: u64) -> bool {
-        let local = utc as i64 + i64::from(self.offset) * 60;
-        let day_num = local.div_euclid(86_400);
-        // 1970-01-01 was Thursday (index 3 when Mon=0).
-        let weekday = (day_num + 3).rem_euclid(7) as u8;
-        let sec = local.rem_euclid(86_400);
-        let hour = (sec / 3_600) as u8;
-        (self.days & (1 << weekday)) != 0 && hour >= self.start && hour < self.end
-    }
-
-    /// The earliest UTC moment `>= utc` where `allows` is true.
-    pub fn next_at_or_after(&self, utc: u64) -> u64 {
-        if self.allows(utc) {
-            return utc;
-        }
-        let off = i64::from(self.offset) * 60;
-        let local = utc as i64 + off;
-        let day_num = local.div_euclid(86_400);
-        let sec = local.rem_euclid(86_400);
-        let weekday = (day_num + 3).rem_euclid(7) as u8;
-        let start_sec = i64::from(self.start) * 3_600;
-        if (self.days & (1 << weekday)) != 0 && sec < start_sec {
-            return (day_num * 86_400 + start_sec - off).max(0) as u64;
-        }
-        for add in 1..=7i64 {
-            let next_wd = (day_num + add + 3).rem_euclid(7) as u8;
-            if (self.days & (1 << next_wd)) != 0 {
-                return ((day_num + add) * 86_400 + start_sec - off).max(0) as u64;
-            }
-        }
-        utc
-    }
-}
-
-impl fmt::Display for Hours {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(
-            f,
-            "{} {}-{} {}",
-            format_days(self.days),
-            self.start,
-            self.end,
-            format_utc_offset(self.offset)
-        )
-    }
-}
+/// Default lifetime of a preview channel (`14d`).
+pub const DEFAULT_PREVIEW_TTL: u64 = 14 * 86_400;
 
 fn looks_like_offset(token: &str) -> bool {
     token.eq_ignore_ascii_case("utc")
@@ -179,80 +59,22 @@ pub fn format_utc_offset(minutes: i16) -> String {
     format!("{sign}{:02}:{:02}", abs / 60, abs % 60)
 }
 
-fn parse_day(name: &str) -> Option<u8> {
-    let lower = name.to_ascii_lowercase();
-    DAY_NAMES
-        .iter()
-        .position(|it| *it == lower)
-        .map(|it| it as u8)
-}
-
-fn parse_days(text: &str) -> Option<u8> {
-    if text.eq_ignore_ascii_case("all") {
-        return Some(0x7f);
-    }
-    let mut mask = 0u8;
-    for part in text.split(',') {
-        if part.is_empty() {
-            return None;
-        }
-        if let Some((a, b)) = part.split_once('-') {
-            let a = parse_day(a)?;
-            let b = parse_day(b)?;
-            let mut d = a;
-            loop {
-                mask |= 1 << d;
-                if d == b {
-                    break;
-                }
-                d = (d + 1) % 7;
+fn days_in_month(year: i32, month: u8) -> u8 {
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if leap {
+                29
+            } else {
+                28
             }
-        } else {
-            mask |= 1 << parse_day(part)?;
         }
+        _ => 0,
     }
-    (mask != 0).then_some(mask)
 }
 
-fn format_days(mask: u8) -> String {
-    if mask == 0x7f {
-        return "all".into();
-    }
-    let mut parts = Vec::new();
-    let mut i = 0u8;
-    while i < 7 {
-        if (mask & (1 << i)) == 0 {
-            i += 1;
-            continue;
-        }
-        let start = i;
-        while i + 1 < 7 && (mask & (1 << (i + 1))) != 0 {
-            i += 1;
-        }
-        if i > start {
-            parts.push(format!(
-                "{}-{}",
-                DAY_NAMES[start as usize], DAY_NAMES[i as usize]
-            ));
-        } else {
-            parts.push(DAY_NAMES[start as usize].to_string());
-        }
-        i += 1;
-    }
-    parts.join(",")
-}
-
-fn parse_hour_range(text: &str) -> Option<(u8, u8)> {
-    let (a, b) = text.split_once('-')?;
-    let num = |s: &str| -> Option<u8> {
-        let ok = (1..=2).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_digit());
-        ok.then(|| s.parse().ok()).flatten()
-    };
-    let (start, end) = (num(a)?, num(b)?);
-    (start < end && end <= 24).then_some((start, end))
-}
-
-/// Converts a civil date/time (year >= 1970) to Unix seconds (treating it as UTC).
 pub fn civil_to_unix(year: i32, month: u8, day: u8, hour: u8, minute: u8) -> Option<u64> {
     if !(1970..=2100).contains(&year) || !(1..=12).contains(&month) || hour > 23 || minute > 59 {
         return None;
@@ -274,186 +96,6 @@ pub fn civil_to_unix(year: i32, month: u8, day: u8, hour: u8, minute: u8) -> Opt
     Some(days as u64 * 86_400 + u64::from(hour) * 3_600 + u64::from(minute) * 60)
 }
 
-/// Parses an S3 ISO-8601 UTC timestamp such as `2026-12-30T10:20:30.000Z` into Unix seconds.
-pub fn parse_iso_utc(text: &str) -> Option<u64> {
-    let text = text.trim();
-    let rest = text
-        .strip_suffix('Z')
-        .or_else(|| text.strip_suffix('z'))
-        .or_else(|| text.strip_suffix("+00:00"))?;
-    let (date, time) = rest.split_once('T')?;
-    let mut date_parts = date.split('-');
-    let (year_text, month_text, day_text) =
-        (date_parts.next()?, date_parts.next()?, date_parts.next()?);
-    if date_parts.next().is_some()
-        || year_text.len() != 4
-        || month_text.len() != 2
-        || day_text.len() != 2
-    {
-        return None;
-    }
-    let whole_time = match time.split_once('.') {
-        Some((whole, fraction)) => {
-            if fraction.is_empty() || !fraction.bytes().all(|it| it.is_ascii_digit()) {
-                return None;
-            }
-            whole
-        }
-        None => time,
-    };
-    let mut time_parts = whole_time.split(':');
-    let (hour_text, minute_text, second_text) =
-        (time_parts.next()?, time_parts.next()?, time_parts.next()?);
-    if time_parts.next().is_some()
-        || hour_text.len() != 2
-        || minute_text.len() != 2
-        || second_text.len() != 2
-    {
-        return None;
-    }
-    let digits = |part: &str| part.bytes().all(|it| it.is_ascii_digit());
-    if ![
-        year_text,
-        month_text,
-        day_text,
-        hour_text,
-        minute_text,
-        second_text,
-    ]
-    .into_iter()
-    .all(digits)
-    {
-        return None;
-    }
-    let year: i32 = year_text.parse().ok()?;
-    let month: u8 = month_text.parse().ok()?;
-    let day: u8 = day_text.parse().ok()?;
-    let hour: u8 = hour_text.parse().ok()?;
-    let minute: u8 = minute_text.parse().ok()?;
-    let second: u8 = second_text.parse().ok()?;
-    if second > 59 {
-        return None;
-    }
-    Some(civil_to_unix(year, month, day, hour, minute)? + u64::from(second))
-}
-
-/// Formats Unix seconds as an ISO-8601 UTC timestamp (`YYYY-MM-DDTHH:MM:SS.000Z`).
-pub fn format_iso_utc(utc: u64) -> String {
-    let (year, month, day, hour, minute, second) = unix_to_civil(utc);
-    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.000Z")
-}
-
-/// Parses an HTTP `Last-Modified` date (`Wed, 21 Oct 2015 07:28:00 GMT`) into Unix seconds.
-pub fn parse_http_date(text: &str) -> Option<u64> {
-    let mut parts = text.split_whitespace();
-    let _weekday = parts.next()?;
-    let day_text = parts.next()?;
-    let month_text = parts.next()?;
-    let year_text = parts.next()?;
-    let time_text = parts.next()?;
-    let zone = parts.next()?;
-    if parts.next().is_some()
-        || !(zone.eq_ignore_ascii_case("GMT") || zone.eq_ignore_ascii_case("UTC"))
-    {
-        return None;
-    }
-    let month: u8 = match month_text.to_ascii_lowercase().as_str() {
-        "jan" => 1,
-        "feb" => 2,
-        "mar" => 3,
-        "apr" => 4,
-        "may" => 5,
-        "jun" => 6,
-        "jul" => 7,
-        "aug" => 8,
-        "sep" => 9,
-        "oct" => 10,
-        "nov" => 11,
-        "dec" => 12,
-        _ => return None,
-    };
-    let mut time_parts = time_text.split(':');
-    let (hour_text, minute_text, second_text) =
-        (time_parts.next()?, time_parts.next()?, time_parts.next()?);
-    if time_parts.next().is_some()
-        || !(1..=2).contains(&day_text.len())
-        || year_text.len() != 4
-        || hour_text.len() != 2
-        || minute_text.len() != 2
-        || second_text.len() != 2
-    {
-        return None;
-    }
-    let digits = |part: &str| part.bytes().all(|it| it.is_ascii_digit());
-    if ![day_text, year_text, hour_text, minute_text, second_text]
-        .into_iter()
-        .all(digits)
-    {
-        return None;
-    }
-    let year: i32 = year_text.parse().ok()?;
-    let day: u8 = day_text.parse().ok()?;
-    let hour: u8 = hour_text.parse().ok()?;
-    let minute: u8 = minute_text.parse().ok()?;
-    let second: u8 = second_text.parse().ok()?;
-    if second > 59 {
-        return None;
-    }
-    Some(civil_to_unix(year, month, day, hour, minute)? + u64::from(second))
-}
-
-/// Formats Unix seconds as an HTTP IMF-fixdate (`Thu, 01 Jan 1970 00:00:00 GMT`).
-pub fn format_http_date(utc: u64) -> String {
-    const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-    let (year, month, day, hour, minute, second) = unix_to_civil(utc);
-    let weekday = WEEKDAYS[((utc / 86_400 + 4) % 7) as usize];
-    let month_name = MONTHS[(month - 1) as usize];
-    format!("{weekday}, {day:02} {month_name} {year:04} {hour:02}:{minute:02}:{second:02} GMT")
-}
-
-fn unix_to_civil(utc: u64) -> (i64, u64, u64, u64, u64, u64) {
-    let days = (utc / 86_400) as i64 + 719_468;
-    let era = days.div_euclid(146_097);
-    let day_of_era = (days - era * 146_097) as u64;
-    let year_of_era =
-        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let year = year_of_era as i64 + era * 400;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let shifted_month = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
-    let month = if shifted_month < 10 {
-        shifted_month + 3
-    } else {
-        shifted_month - 9
-    };
-    let year = year + i64::from(month <= 2);
-    let seconds = utc % 86_400;
-    let hour = seconds / 3_600;
-    let minute = (seconds % 3_600) / 60;
-    let second = seconds % 60;
-    (year, month, day, hour, minute, second)
-}
-
-fn days_in_month(year: i32, month: u8) -> u8 {
-    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
-    match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 => {
-            if leap {
-                29
-            } else {
-                28
-            }
-        }
-        _ => 0,
-    }
-}
-
-/// Formats `utc` in a fixed offset: `2026-12-28 09:00 +05:30` or `2026-12-28 03:30 UTC`.
 pub fn format_offset(utc: u64, offset_min: i16) -> String {
     if offset_min == 0 {
         return when(utc);
@@ -527,8 +169,6 @@ fn split_moment_offset(text: &str) -> Option<(&str, Option<i16>)> {
     }
     Some((text, None))
 }
-
-/// Message shown when the system time zone can't be read and UTC is used instead.
 pub const ZONE_FALLBACK: &str = "Your time zone can't be read, so this is UTC";
 
 /// A POSIX TZ rule (RFC 8536 section 3.3.1), used both for TZif v2+ footers and for `$TZ`.
@@ -1077,6 +717,7 @@ impl LocalZone {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use drip_server_core::Hours;
 
     /// Builds a minimal RFC 8536 slim TZif file (v2, v3, or v4+) with the given 64-bit transitions and footer.
     fn make_slim_tzif(
@@ -1133,58 +774,6 @@ mod tests {
         out.extend_from_slice(footer.as_bytes());
         out.push(b'\n');
         out
-    }
-
-    #[test]
-    fn hours_parse_display_and_shift_across_weekends_and_offsets() {
-        let h = Hours::read("mon-fri 9-17", 330).unwrap().unwrap();
-        assert_eq!(h.to_string(), "mon-fri 9-17 +05:30");
-        assert_eq!(Hours::decode("mon-fri 9-17 +05:30"), Some(h));
-        assert_eq!(Hours::read("any", 330).unwrap(), None);
-        assert_eq!(Hours::read("", 0).unwrap(), None);
-        assert_eq!(
-            Hours::read("9-17 UTC", 330).unwrap().unwrap().to_string(),
-            "all 9-17 UTC"
-        );
-        assert_eq!(
-            Hours::read("mon,wed,fri 8-12 -05:00", 0)
-                .unwrap()
-                .unwrap()
-                .to_string(),
-            "mon,wed,fri 8-12 -05:00"
-        );
-        for bad in [
-            "mon-fri",
-            "mon-fri 17-9",
-            "mon-fri 9-25",
-            "mon-fri 9-9",
-            "funday 9-17",
-            "mon-fri 9-17 +20:00",
-        ] {
-            assert!(Hours::read(bad, 0).is_err(), "{bad}");
-        }
-
-        // 2026-12-25 is Friday. 14:00 UTC + 6h = 20:00 UTC -> outside mon-fri 9-17 UTC -> Monday 2026-12-28 09:00 UTC!
-        let utc_work = Hours::read("mon-fri 9-17 UTC", 0).unwrap().unwrap();
-        let fri_14 = civil_to_unix(2026, 12, 25, 14, 0).unwrap();
-        let fri_20 = civil_to_unix(2026, 12, 25, 20, 0).unwrap();
-        let mon_09 = civil_to_unix(2026, 12, 28, 9, 0).unwrap();
-        assert!(utc_work.allows(fri_14));
-        assert!(!utc_work.allows(fri_20));
-        assert_eq!(utc_work.next_at_or_after(fri_20), mon_09);
-        // End hour 17:00 is exclusive.
-        let fri_17 = civil_to_unix(2026, 12, 25, 17, 0).unwrap();
-        assert!(!utc_work.allows(fri_17));
-        assert_eq!(utc_work.next_at_or_after(fri_17), mon_09);
-        // Earlier same allowed day shifts to 09:00 same day.
-        let mon_07 = civil_to_unix(2026, 12, 28, 7, 0).unwrap();
-        assert_eq!(utc_work.next_at_or_after(mon_07), mon_09);
-
-        // With +05:30 offset: Monday 09:00 +05:30 is 03:30 UTC!
-        let mon_0330_utc = civil_to_unix(2026, 12, 28, 3, 30).unwrap();
-        assert!(h.allows(mon_0330_utc));
-        assert!(!h.allows(mon_0330_utc - 60));
-        assert_eq!(h.next_at_or_after(mon_0330_utc - 60), mon_0330_utc);
     }
 
     #[test]

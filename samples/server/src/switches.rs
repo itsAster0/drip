@@ -84,18 +84,15 @@ pub(crate) fn read(log: &Values) -> Result<(u64, Switches), Problem> {
     }
 }
 
-/// Applies one change at the revision that was seen and writes the next value.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn change(
+/// Applies one change in memory at the revision that was seen, without writing it.
+pub(crate) fn next_state(
     log: &Values,
     declarations: &Declarations,
     field: &str,
     seen: u64,
-    action: Action,
-    who: &str,
-    reason: &str,
+    action: &Action,
     now: u64,
-) -> Result<Stored, Problem> {
+) -> Result<(Switches, String), Problem> {
     if !data::name(field) {
         return Err(Problem::Refused(
             "A switch name has 1 to 64 letters, digits and `_`, and starts with a letter".into(),
@@ -108,7 +105,7 @@ pub(crate) fn change(
         ));
     }
     switches
-        .apply(declarations, field, &action, now)
+        .apply(declarations, field, action, now)
         .map_err(Problem::Refused)?;
     let text = switches.encode();
     if text.len() > data::LIMIT {
@@ -116,6 +113,22 @@ pub(crate) fn change(
             "These switches and waiting changes would take more than 64 KiB".into(),
         ));
     }
+    Ok((switches, text))
+}
+
+/// Applies one change at the revision that was seen and writes the next value.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn change(
+    log: &Values,
+    declarations: &Declarations,
+    field: &str,
+    seen: u64,
+    action: Action,
+    who: &str,
+    reason: &str,
+    now: u64,
+) -> Result<Stored, Problem> {
+    let (_, text) = next_state(log, declarations, field, seen, &action, now)?;
     match log.change(seen, who, reason, &text) {
         Ok(value) => Ok(value),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(Problem::Stale(

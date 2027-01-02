@@ -16,8 +16,6 @@ drip-compiler = { path = "../drip-compiler" }
 drip-engine = { path = "../drip-engine", features = ["look"] }
 drip-vm = { path = "../drip-vm", features = ["profile"] }
 drip-release = { path = "../drip-release" }
-# Reads what the server keeps with the code that wrote it.
-drip-server = { path = "../drip-server" }
 drip-server-core = { path = "../drip-server-core" }
 
 # From outside, for the command line, and only in this program on a developer's computer. `check` makes sure of that.
@@ -31,7 +29,7 @@ drip-engine = { path = "../drip-engine" }
 
 [dev-dependencies]
 drip-plugin = { path = "../drip-plugin" }
-drip-server-sample = { path = "../../samples/server" }
+drip-server = { path = "../../samples/server" }
 # Known QR encoder used only in tests to verify all versions 1-40, EC levels and modes.
 qrcode = { version = "0.14", default-features = false }
 

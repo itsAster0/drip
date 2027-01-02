@@ -176,7 +176,7 @@ resume working on cut downloads. An unchanged `.list` is answered with `304 Not 
 
 - `crates/drip-server/src/pack.rs:1-75`: `drip-server` gzips `files/<sha256>` on the fly via `gzip -9 -c` with an 8-item RAM LRU.
 - `crates/drip-server/src/bucket.rs:95-103`: `Bucket::once` writes `files/*` plain with `Cache-Control: public, max-age=31536000, immutable`, no
-  `.gz` sidecar (`docs/server.md:123`).
+  `.gz` sidecar (`docs/server.md`).
 - `crates/drip/src/release.rs:1522-1546`: `serve()` writes only plain `release/server/files/<sha256>`.
 - `android/engine/Server.kt:364-419`: sends `Accept-Encoding: gzip` on `files/` when `from == 0`, sends no `If-None-Match`, and throws
   `IOException("the server said 304")` on HTTP 304 (`Server.kt:389`).
@@ -291,7 +291,7 @@ giving a key to the server.
 - `crates/drip-release/src/back.rs:164-275`: `back()` always requires an older sent release and its module files on disk.
 - `crates/drip-release/src/slip.rs:22-35, 285-430`: `Slip` has `air`, `inside`, `past`, `build`, no pre-signed revert papers.
 - `crates/drip-server/src/guard.rs:83-150`, `crates/drip-server/src/state.rs:835-940`: `--stop-bad` and `--stop` only clear `.next`; phones already on
-  release N keep N (`docs/server.md:367`).
+  release N keep N (`docs/server.md`).
 
 ### Exact bytes, fields and commands
 
@@ -598,7 +598,7 @@ The signed list alone decides what counts. Patches are outside the list and slip
 - `crates/drip-server/src/lib.rs:375`, `crates/drip-server/src/keeper.rs:391`: routes expect 4 segments (`/[app]/[channel]/[short]/[list]`) and
   `list_deep(app, 2)`.
 - `crates/drip-server/src/counts.rs:197`, `counts/disk.rs:109`: `counts` validates `channel` with `is_channel()` and max length `30`.
-- `docs/server.md:284`: ordinary channels can never be removed.
+- `docs/server.md`: ordinary channels can never be removed.
 - `crates/drip-engine/src/release/rule.rs:17-60`: `Facts` has 5 fields (`android`, `language`, `cpu`, `maker`, `model`); `parse_wire()`
   (`rule.rs:280`) already treats unknown rule words as `Clause::Unknown` ("not me").
 - `android/engine/Channels.kt:56-65`, `crates/drip-android/src/updates.rs:330`: passes 8 newline-separated lines from Kotlin to Rust.
@@ -699,7 +699,7 @@ A channel change waits for the release to prove itself before the phone saves it
 
 **For somebody who makes an app.** `drip-server prune --keep N --older-than D` reclaims old module and patch storage safely across all apps while
 never touching logs, papers or anything reachable by channels, `.next`, builds or rollback windows. `drip release --diff` shows source, size,
-capability and saved-value changes before signing. `/dashboard/<app>/counts` (and `drip counts`) shows how many phones are on each release in plain
+capability and saved-value changes before signing. `/ext/dashboard/<app>/counts` (and `drip counts`) shows how many phones are on each release in plain
 server-rendered HTML.
 
 ### What is there today
@@ -733,7 +733,7 @@ server-rendered HTML.
     - A release that needs a file which is already there gives it a new date (a folder sets the time, a bucket gets it again). Otherwise `prune` could
       delete an old file between the look for it and the slip. Hostile test: `prune_spares_an_old_file_that_a_release_needs_again`.
     - `patches/<from>/<to>` (and `.gz`) where `<to>` is not among the newest `N` releases or either `<from>`/`<to>` is unpinned, and age `>= 1h`.
-  - **Never deleted:** `apps/<id>/log/*`, `apps/<id>/state`, `apps/<id>/papers/*`, `sessions/*`, `counts/*`, `damaged/*`.
+  - **Never deleted:** `apps/<id>/log/*`, `apps/<id>/state`, `apps/<id>/papers/*`, `own/dashboard/*`, `own/counts/*`, `damaged/*`.
   - **Coordination with `drip sync` (`crates/drip/src/sync.rs:127-200`):**
     - Handle HTTP 404 in `sync::modules()` for releases older than `keep`: print `"Skipped X pruned old modules"` instead of failing `drip sync`, and
       in `give_back()` only re-upload modules for releases reachable by channels or the newest `keep` (or when `--restore` is passed).
@@ -746,7 +746,7 @@ server-rendered HTML.
     - Module size delta: plain bytes, `.gz` bytes (item 2), and patch bytes from `prev` (item 5).
     - Added/removed `features`, `hosts`, `permissions`, `saved`, `gone`, `exports` (switches defaults), and `air_assets` (item 8).
     - Changed env fingerprints (`check_env_changes`, `release.rs:1729`), weight and data.
-- **Per-release phone counts on `/dashboard/<app>/counts` (and `drip counts`):**
+- **Per-release phone counts on `/ext/dashboard/<app>/counts` (and `drip counts`):**
   - In `crates/drip-server/src/counts/report.rs`:
     - Add `release_people: BTreeMap<u64, Sketch>` (joined across all retained days for each release) and `recent_people: BTreeMap<u64, Sketch>`
       (last reported UTC day, plus `day_releases: BTreeMap<String, BTreeMap<u64, u64>>` for the last 14 UTC days).
@@ -769,7 +769,7 @@ server-rendered HTML.
 
 - **Partial app failure during `prune`:** if any app in `apps/` is damaged or unreadable, `prune` MUST abort without deleting anything so shared
   `files/<sha256>` belonging to that app are never lost.
-- **HTML escaping on `/dashboard/<app>/counts`:** all values go through `Page::text` / `put!()` (`dashboard.rs:48-84`) under existing strict CSP
+- **HTML escaping on `/ext/dashboard/<app>/counts`:** all values go through `Page::text` / `put!()` (`dashboard.rs:48-84`) under existing strict CSP
   (`default-src 'none'; style-src 'self'`, `dashboard.rs:37`).
 - **What is replaced:** `Report::add()` keeps `release_people` instead of discarding per-release `day.people` keys.
 - **`model/` and `drip-code`:** untouched.
@@ -1095,8 +1095,8 @@ After phase 4 come `C`, `A`, `B` and `D`, in that order.
 
 - [x] 1. [The core without HTTP](server-core.md), with its own store, seven operations and events
 - [x] 2. Serve phones and expose the operations over HTTP
-- [ ] 3. Build the existing server as a sample on the public interface
-- [ ] 4. Move the command and its tests to the sample and remove the old server
+- [x] 3. Build the existing server as a sample on the public interface
+- [x] 4. Move the command and its tests to the sample and remove the old server
 
 ## Decided while planning
 

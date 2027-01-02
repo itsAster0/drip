@@ -979,6 +979,16 @@ fn object_at<'a>(json: &'a Json, key: &str) -> &'a Json {
     fields.get(key).unwrap_or_else(|| panic!("missing {key}"))
 }
 
+fn item_at<'a>(json: &'a Json, name: &str) -> &'a Json {
+    match object_at(json, "switches") {
+        Json::Array(items) => items
+            .iter()
+            .find(|item| text_at(item, "name") == name)
+            .unwrap(),
+        _ => unreachable!(),
+    }
+}
+
 fn text_at<'a>(json: &'a Json, key: &str) -> &'a str {
     let Json::Text(text) = object_at(json, key) else {
         panic!("{key} isn't text");
@@ -1157,6 +1167,96 @@ fn edit_sets_keeps_rules_and_hours_resets_on_change_and_cancels_or_stops() {
     };
     assert!(matches!(object_at(&items[0], "value"), Json::Null));
     assert_eq!(object_at(&json, "seen").unsigned(), Some(6));
+    running.stop();
+}
+
+#[test]
+fn edit_try_answers_with_the_listing_and_writes_nothing() {
+    let temp = Temp::new("edit-try");
+    let (setup, _core, _keys, _key, _seen, _slip) = setup_with_core(&temp);
+    let home = temp.0.join("home");
+    let ann = crate::logins::make_login(&home, "ann", &[]).unwrap();
+    let running = setup
+        .build(&[&crate::logins, &crate::switches])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    let edit = format!("/ext/switches/{APP}/edit");
+    let get = || {
+        let (status, body) = request(address, "GET", &edit, &ann, "");
+        assert_eq!(status, 200, "{body}");
+        json_switch(&body)
+    };
+    let post = |body: &str| request(address, "POST", &edit, &ann, body);
+
+    let (status, reply) =
+        post(r#"{"seen":0,"name":"new_list","action":"set","value":true,"share":"10","try":true}"#);
+    assert_eq!(status, 200, "{reply}");
+    let json = json_switch(&reply);
+    assert_eq!(object_at(&json, "seen").unsigned(), Some(0));
+    let value = object_at(item_at(&json, "new_list"), "value");
+    assert!(matches!(object_at(value, "value"), Json::Bool(true)));
+    assert_eq!(object_at(value, "share").unsigned(), Some(10));
+    assert_eq!(text_at(item_at(&json, "new_list"), "name"), "new_list");
+    // Nothing was written: the real listing still has no override and seen 0.
+    let real = get();
+    assert_eq!(object_at(&real, "seen").unsigned(), Some(0));
+    assert!(matches!(
+        object_at(item_at(&real, "new_list"), "value"),
+        Json::Null
+    ));
+    assert!(log(&setup, APP).unwrap().latest().unwrap().is_none());
+
+    // A waiting change and a stop show in the listing without writing it.
+    let at = future_at(NOW + 3600);
+    let body = format!(
+        r#"{{"seen":0,"name":"new_list","action":"set","value":true,"at":"{at}","try":true}}"#
+    );
+    let (status, reply) = post(&body);
+    assert_eq!(status, 200, "{reply}");
+    let json = json_switch(&reply);
+    assert!(matches!(
+        object_at(item_at(&json, "new_list"), "waiting"),
+        Json::Object(_)
+    ));
+    assert!(matches!(
+        object_at(item_at(&get(), "new_list"), "waiting"),
+        Json::Null
+    ));
+
+    // Bad requests and stale revisions refuse the same way with try.
+    let (plain, trying) = (
+        post(r#"{"seen":0,"name":"new_list","action":"set","value":"yes"}"#),
+        post(r#"{"seen":0,"name":"new_list","action":"set","value":"yes","try":true}"#),
+    );
+    assert_eq!((plain.0, trying.0), (422, 422));
+    assert_eq!(
+        text_at(&json_switch(&plain.1), "why"),
+        text_at(&json_switch(&trying.1), "why")
+    );
+    let (plain, trying) = (
+        post(r#"{"seen":9,"name":"new_list","action":"stop"}"#),
+        post(r#"{"seen":9,"name":"new_list","action":"stop","try":true}"#),
+    );
+    assert_eq!((plain.0, trying.0), (409, 409));
+    assert_eq!(
+        text_at(&json_switch(&plain.1), "why"),
+        text_at(&json_switch(&trying.1), "why")
+    );
+    let (plain, trying) = (
+        post(r#"{"seen":0,"name":"new_list","action":"stop"}"#),
+        post(r#"{"seen":0,"name":"new_list","action":"stop","try":true}"#),
+    );
+    assert_eq!((plain.0, trying.0), (422, 422));
+    for value in ["null", "\"yes\"", "1", "[]", "{}"] {
+        let body =
+            format!(r#"{{"seen":0,"name":"new_list","action":"set","value":true,"try":{value}}}"#);
+        let (status, reply) = post(&body);
+        assert_eq!(status, 400, "{value}: {reply}");
+        assert!(text_at(&json_switch(&reply), "why").contains("try"));
+    }
+    assert!(log(&setup, APP).unwrap().latest().unwrap().is_none());
     running.stop();
 }
 
@@ -1654,4 +1754,38 @@ fn leaving_out_switches_leaves_the_other_parts_working() {
         200
     );
     running.stop();
+}
+
+#[test]
+fn switches_say_equal_releases_in_one_line() {
+    use crate::switches::{Action, Switches, details, status};
+    let mut declarations = Declarations::default();
+    for n in 1..=9 {
+        let mut fields = BTreeMap::new();
+        let value = match n {
+            1 | 2 => Some(Constant::Int(1)),
+            5 => None,
+            9 => Some(Constant::Bool(true)),
+            _ => Some(Constant::Bool(false)),
+        };
+        if let Some(value) = value {
+            fields.insert("new_list".to_string(), vec![export("new_list", value)]);
+        }
+        declarations.releases.insert(n, fields);
+    }
+    assert_eq!(
+        details(&declarations, "new_list"),
+        "  release 9: bool, default on, next start\n  releases 6 to 8: bool, default off, next start\n\
+         \x20 releases 3 to 4: bool, default off, next start\n  releases 1 to 2: int, default 1, next start\n"
+    );
+    let mut switches = Switches::default();
+    let action = Action::Set(Constant::Bool(true), Rollout::decode("100").unwrap());
+    switches
+        .apply(&declarations, "new_list", &action, NOW)
+        .unwrap();
+    let status = status(&switches, &declarations, "new_list");
+    assert!(
+        status.contains("the default in releases 1 to 2)"),
+        "{status}"
+    );
 }

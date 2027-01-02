@@ -1,15 +1,15 @@
 # A release server from parts
 
 `samples/server` is the release server built only on the public interface of
-`drip-server-core`. It is called `drip-server-sample` until `drip` uses the new
-server. Nothing here has to be kept compatible with the old server's data.
+`drip-server-core`. It is the program `drip-server`. Nothing here has to be kept compatible with the
+old server's data.
 
 ## Run it
 
 ```text
-cargo run -p drip-server-sample -- new /srv/drip
-cargo run -p drip-server-sample -- login /srv/drip ann
-cargo run -p drip-server-sample -- run /srv/drip
+cargo run -p drip-server -- new /srv/drip
+cargo run -p drip-server -- login /srv/drip ann
+cargo run -p drip-server -- run /srv/drip
 ```
 
 `check` reads the store and reports damage without changing it. `prune` removes
@@ -88,7 +88,8 @@ serve(&[
   `rule` is `off`, `on` or such as `2% 2x from 200`. It changes with an ordinary channel
   stop or take back, by `the counts`, with the numbers in the reason. A person who lets
   the release go on wins: it isn't stopped by itself again. Two servers on one store stop
-  it once.
+  it once. Sending `"try":true` on a `POST` answers with the state a change would leave,
+  like `GET` does, and writes nothing.
 - `switches` serves the complete switch file at `/ext/switches/<app>` without
   a login, from the one stored value of each app and the newest release lists.
   `/ext/switches/<app>/edit` lists names, types, defaults, releases, values and

@@ -2,8 +2,8 @@
 use super::*;
 use crate::Part;
 use crate::tests::{
-    NOW, Temp, api, counts_body, publish_air, publish_build, test_keys, test_list, test_module,
-    test_owner, test_seen,
+    NOW, Temp, api, counts_body, http, publish_air, publish_build, test_keys, test_list,
+    test_module, test_owner, test_seen,
 };
 use crate::{
     Settings, counts, counts_with, dashboard, logins, plans, previews, stop_bad, switches,
@@ -1501,4 +1501,683 @@ fn one_request_reads_its_session_file_once() {
     assert_eq!(here.name, "owner");
     assert_eq!(actor.name, "owner");
     assert_eq!(store.count.load(std::sync::atomic::Ordering::Relaxed), 1);
+}
+fn cookie_secret(cookie: &str) -> String {
+    cookie
+        .trim()
+        .strip_prefix("Cookie: __Host-drip=")
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn dashboard_left_out_gives_nothing() {
+    use std::sync::atomic::AtomicU64;
+    let temp = Temp::new("dash-off");
+    let home = temp.0.join("home");
+    crate::new(&home).unwrap();
+    let token = crate::logins::make_login(&home, "owner", &[]).unwrap();
+    let mut settings = Settings::read(&home).unwrap();
+    settings.listen = "127.0.0.1:0".parse().unwrap();
+    let now = Arc::new(AtomicU64::new(NOW));
+    let clock = now.clone();
+    let core = Arc::new(
+        Core::open_with_clock(
+            Box::new(Folder::new(&home.join("store")).unwrap()),
+            move || clock.load(Ordering::SeqCst),
+        )
+        .unwrap(),
+    );
+    let setup = Setup::with_core(settings, core).unwrap();
+    let running = setup
+        .build(&[&logins])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    let nothing = http(
+        address,
+        "GET /nothing HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+    );
+    assert!(nothing.starts_with("HTTP/1.1 404 "));
+    for path in [
+        "/",
+        "/ext/dashboard",
+        "/ext/dashboard/style",
+        "/ext/dashboard/login",
+        "/ext/dashboard/in.example",
+        "/ext/dashboard/in.example/releases",
+    ] {
+        let got = http(
+            address,
+            &format!("GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"),
+        );
+        assert_eq!(got, nothing, "{path}");
+    }
+    let form = dash_form(&[("to", ""), ("login", &token)]);
+    let request = format!(
+        "POST /ext/dashboard/login HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{form}",
+        form.len()
+    );
+    let got = http(address, &request);
+    assert!(!got.starts_with("HTTP/1.1 303 "), "{got}");
+    assert!(!got.to_ascii_lowercase().contains("set-cookie"), "{got}");
+    assert!(!got.contains("Log in"), "{got}");
+    assert!(!home.join("store/own/dashboard").exists());
+}
+
+#[test]
+fn a_foreign_page_can_do_nothing() {
+    let real = DashServer::new("dash-foreign");
+    let cookie = real.login();
+    let page = real.get("/in.example", &cookie);
+    let token = page.field("token");
+    let ben_login = crate::logins::make_login(&real.home, "ben", &[]).unwrap();
+    let ben_cookie = dash_web(
+        real.address,
+        "POST /ext/dashboard/login",
+        DASH_OWN,
+        &dash_form(&[("to", ""), ("login", &ben_login)]),
+    )
+    .cookie();
+    let ben_token = real.get("/in.example", &ben_cookie).field("token");
+
+    let logout = |cookie: &str, headers: &str, body: &str| {
+        dash_web(
+            real.address,
+            "POST /ext/dashboard/logout",
+            &format!("{headers}{cookie}"),
+            body,
+        )
+    };
+    for bad in ["", "a=b&a=b", "token", "token=%", "token=%zz", "token=%ff"] {
+        let got = logout(&cookie, DASH_OWN, bad);
+        assert_eq!(got.status, 400, "{bad}: {}", got.body);
+    }
+    assert_eq!(logout(&cookie, DASH_OWN, "a=b").status, 403);
+    assert_eq!(
+        logout(&cookie, DASH_OWN, &dash_form(&[("token", &ben_token)])).status,
+        403
+    );
+    let put = dash_web(
+        real.address,
+        "PUT /ext/dashboard/logout",
+        &format!("{DASH_OWN}{cookie}"),
+        &dash_form(&[("token", &token)]),
+    );
+    assert_eq!(put.status, 403);
+    let foreign_login = dash_web(
+        real.address,
+        "POST /ext/dashboard/login",
+        "Sec-Fetch-Site: cross-site\r\n",
+        &dash_form(&[("to", ""), ("login", &real.token)]),
+    );
+    assert_eq!(foreign_login.status, 403);
+    assert!(foreign_login.header("Set-Cookie").is_none());
+    let missing = dash_web(
+        real.address,
+        "POST /ext/dashboard/login",
+        DASH_OWN,
+        &dash_form(&[("to", "")]),
+    );
+    assert_eq!(missing.status, 400);
+    // After all of that the session is still there, and its own token ends it.
+    assert_eq!(real.get("/in.example", &cookie).status, 200);
+    assert_eq!(
+        logout(&cookie, DASH_OWN, &dash_form(&[("token", &token)])).status,
+        303
+    );
+}
+
+#[test]
+fn any_bytes_are_a_form_or_none() {
+    let text = [("a", "x y&=%+é"), ("b", "")];
+    let good = crate::dashboard::fields(dash_form(&text).as_bytes()).unwrap();
+    assert_eq!(
+        good,
+        text.map(|it| (it.0.to_string(), it.1.to_string())).into()
+    );
+    let begin = dash_form(&[
+        ("token", "0a%"),
+        ("share", "10, 50 after 6h"),
+        ("channel", "é"),
+    ]);
+    for seed in 0..50_000 {
+        let _ = crate::dashboard::fields(&drip_fuzz::damage(begin.as_bytes(), seed));
+    }
+}
+
+#[test]
+fn wrong_logins_never_keep_the_owner_out() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::thread;
+    use std::time::{Duration, Instant};
+    let real = DashServer::new("dash-tries");
+    let address = real.address;
+    let ends = AtomicBool::new(false);
+    let (waited, refused) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    thread::scope(|scope| {
+        for _ in 0..3 * crate::dashboard::TRIES {
+            scope.spawn(|| {
+                while !ends.load(Ordering::SeqCst) {
+                    let begin = Instant::now();
+                    let got = dash_web(
+                        address,
+                        "POST /ext/dashboard/login",
+                        DASH_OWN,
+                        &dash_form(&[("to", ""), ("login", "owner:0")]),
+                    );
+                    if got.status == 503 {
+                        got.has("Too many wrong logins are here");
+                        refused.fetch_add(1, Ordering::SeqCst);
+                        thread::sleep(Duration::from_millis(50));
+                    } else {
+                        assert!(is_login_page(&got), "{}", got.body);
+                        assert!(
+                            begin.elapsed() >= Duration::from_millis(900),
+                            "{:?}",
+                            begin.elapsed()
+                        );
+                        waited.fetch_add(1, Ordering::SeqCst);
+                    }
+                }
+            });
+        }
+        while refused.load(Ordering::SeqCst) == 0 {
+            thread::sleep(Duration::from_millis(5));
+        }
+        let begin = Instant::now();
+        for _ in 0..10 {
+            let got = dash_web(
+                address,
+                "POST /ext/dashboard/login",
+                DASH_OWN,
+                &dash_form(&[("to", ""), ("login", &real.token)]),
+            );
+            assert_eq!(got.status, 303, "{}", got.body);
+        }
+        let took = begin.elapsed();
+        ends.store(true, Ordering::SeqCst);
+        assert!(took < Duration::from_secs(5), "{took:?}");
+    });
+    assert!(waited.into_inner() >= crate::dashboard::TRIES);
+}
+
+#[test]
+fn behind_warning_shows_in_dashboard_after_limit() {
+    use drip_engine::release::Rule;
+    use drip_server_core::{Delivery, Rollout, Shares};
+    use std::sync::atomic::AtomicU64;
+    let temp = Temp::new("dash-behind");
+    let home = temp.0.join("home");
+    crate::new(&home).unwrap();
+    let login = crate::logins::make_login(&home, "owner", &[]).unwrap();
+    let past = NOW - 35 * 86_400;
+    let clock = Arc::new(AtomicU64::new(past));
+    let now = clock.clone();
+    let core = Arc::new(
+        Core::open_with_clock(
+            Box::new(Folder::new(&home.join("store")).unwrap()),
+            move || now.load(Ordering::SeqCst),
+        )
+        .unwrap(),
+    );
+    let (keys, key) = test_keys(&temp);
+    let app = "in.example";
+    let seen = test_owner(&core)
+        .register(app, key.clone(), keys.second_public().unwrap())
+        .unwrap()
+        .seen;
+    let (seen, build_slip) = publish_build(&core, &keys, app, &key, seen);
+    publish_air(
+        &core,
+        &keys,
+        app,
+        &key,
+        seen,
+        2,
+        build_slip,
+        None,
+        Delivery::With(Rollout {
+            shares: Shares::all(),
+            rule: Rule::parse("android 12..").unwrap(),
+            hours: None,
+            at: None,
+        }),
+    );
+    clock.store(NOW, Ordering::SeqCst);
+    let mut settings = Settings::read(&home).unwrap();
+    settings.listen = "127.0.0.1:0".parse().unwrap();
+    let setup = Setup::with_core(settings, core).unwrap();
+    let running = setup
+        .build(&[&logins, &dashboard])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    let logged = dash_web(
+        address,
+        "POST /ext/dashboard/login",
+        DASH_OWN,
+        &dash_form(&[("to", ""), ("login", &login)]),
+    );
+    assert_eq!(logged.status, 303, "{}", logged.body);
+    let cookie = logged.cookie();
+    let expected = "Warning: phones of <code>main</code> outside of the rule have had nothing new for 35 days (still on release 1, version 1.0)";
+    let overview = dash_web(address, "GET /ext/dashboard", &cookie, "");
+    assert_eq!(overview.status, 200, "{}", overview.body);
+    overview.has(expected);
+    let app_page = dash_web(address, &format!("GET /ext/dashboard/{app}"), &cookie, "");
+    assert_eq!(app_page.status, 200, "{}", app_page.body);
+    app_page.has(expected);
+}
+
+#[test]
+fn dashboard_sessions_end_and_live_in_the_store() {
+    use std::sync::atomic::AtomicU64;
+    let temp = Temp::new("dash-session");
+    let home = temp.0.join("home");
+    crate::new(&home).unwrap();
+    let token = crate::logins::make_login(&home, "owner", &[]).unwrap();
+    let mut settings = Settings::read(&home).unwrap();
+    settings.listen = "127.0.0.1:0".parse().unwrap();
+    let clock = Arc::new(AtomicU64::new(NOW));
+    let tick1 = clock.clone();
+    let core1 = Arc::new(
+        Core::open_with_clock(
+            Box::new(Folder::new(&home.join("store")).unwrap()),
+            move || tick1.load(Ordering::SeqCst),
+        )
+        .unwrap(),
+    );
+    let setup1 = Setup::with_core(settings.clone(), core1).unwrap();
+    let running1 = setup1
+        .build(&[&logins, &dashboard])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let at1 = running1.address;
+    let login_form = |token: &str| dash_form(&[("to", ""), ("login", token)]);
+    let got1 = dash_web(
+        at1,
+        "POST /ext/dashboard/login",
+        DASH_OWN,
+        &login_form(&token),
+    );
+    let got2 = dash_web(
+        at1,
+        "POST /ext/dashboard/login",
+        DASH_OWN,
+        &login_form(&token),
+    );
+    assert_eq!((got1.status, got2.status), (303, 303));
+    let (cookie1, cookie2) = (got1.cookie(), got2.cookie());
+    assert_ne!(cookie1, cookie2);
+    assert_eq!(
+        dash_web(at1, "GET /ext/dashboard", &cookie1, "").status,
+        200
+    );
+    assert_eq!(
+        dash_web(at1, "GET /ext/dashboard", &cookie2, "").status,
+        200
+    );
+    // The button ends this session only.
+    let page1 = dash_web(at1, "GET /ext/dashboard", &cookie1, "");
+    let out = dash_web(
+        at1,
+        "POST /ext/dashboard/logout",
+        &format!("{DASH_OWN}{cookie1}"),
+        &dash_form(&[("token", &page1.field("token"))]),
+    );
+    assert_eq!(out.status, 303);
+    assert!(out.header("Set-Cookie").unwrap().contains("Max-Age=0"));
+    assert!(is_login_page(&dash_web(
+        at1,
+        "GET /ext/dashboard",
+        &cookie1,
+        ""
+    )));
+    assert_eq!(
+        dash_web(at1, "GET /ext/dashboard", &cookie2, "").status,
+        200
+    );
+
+    // Another program with the same store knows the session, and its logout counts here.
+    let tick2 = clock.clone();
+    let core2 = Arc::new(
+        Core::open_with_clock(
+            Box::new(Folder::new(&home.join("store")).unwrap()),
+            move || tick2.load(Ordering::SeqCst),
+        )
+        .unwrap(),
+    );
+    let setup2 = Setup::with_core(Settings::read(&home).unwrap(), core2).unwrap();
+    let running2 = setup2
+        .build(&[&logins, &dashboard])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let at2 = running2.address;
+    let page2 = dash_web(at2, "GET /ext/dashboard", &cookie2, "");
+    assert_eq!(page2.status, 200, "{}", page2.body);
+    let out = dash_web(
+        at2,
+        "POST /ext/dashboard/logout",
+        &format!("{DASH_OWN}{cookie2}"),
+        &dash_form(&[("token", &page2.field("token"))]),
+    );
+    assert_eq!(out.status, 303);
+    assert!(is_login_page(&dash_web(
+        at1,
+        "GET /ext/dashboard",
+        &cookie2,
+        ""
+    )));
+
+    // A session ends after seven days, and corrupt files are no session either.
+    let got3 = dash_web(
+        at1,
+        "POST /ext/dashboard/login",
+        DASH_OWN,
+        &login_form(&token),
+    );
+    let cookie3 = got3.cookie();
+    let secret3 = cookie_secret(&cookie3);
+    let folder = home.join("store/own/dashboard/sessions");
+    let hash3 = drip_engine::release::sha256(secret3.as_bytes()).to_string();
+    let file3 = folder.join(&hash3);
+    let text = std::fs::read_to_string(&file3).unwrap();
+    assert!(!text.contains(&secret3));
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+    clock.store(NOW + 7 * 86_400, Ordering::SeqCst);
+    assert!(is_login_page(&dash_web(
+        at1,
+        "GET /ext/dashboard",
+        &cookie3,
+        ""
+    )));
+    let got4 = dash_web(
+        at1,
+        "POST /ext/dashboard/login",
+        DASH_OWN,
+        &login_form(&token),
+    );
+    assert_eq!(got4.status, 303);
+    let cookie4 = got4.cookie();
+    let names: Vec<String> = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(names.len(), 1);
+    assert!(!names.contains(&hash3));
+    let secret4 = cookie_secret(&cookie4);
+    let hash4 = drip_engine::release::sha256(secret4.as_bytes()).to_string();
+    std::fs::write(folder.join(&hash4), b"owner 0 99999999999\n").unwrap();
+    assert!(is_login_page(&dash_web(
+        at1,
+        "GET /ext/dashboard",
+        &cookie4,
+        ""
+    )));
+    let got5 = dash_web(
+        at1,
+        "POST /ext/dashboard/login",
+        DASH_OWN,
+        &login_form(&token),
+    );
+    assert_eq!(got5.status, 303);
+    let cookie5 = got5.cookie();
+    let names: Vec<String> = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(names.len(), 1);
+    assert!(!names.contains(&hash4));
+    // Removing and making the same name again invalidates sessions that are already there.
+    crate::logins::command_logout(&home, "owner").unwrap();
+    let _new_token = crate::logins::make_login(&home, "owner", &[]).unwrap();
+    assert!(is_login_page(&dash_web(
+        at1,
+        "GET /ext/dashboard",
+        &cookie5,
+        ""
+    )));
+    running2.stop();
+    running1.stop();
+}
+
+#[test]
+fn the_text_of_a_release_stays_text() {
+    use drip_engine::release::sha256;
+    use drip_release::{Listed, Slip, Went};
+    let mut real = DashServer::new("dash-text");
+    let app = "in.example";
+    let bad = "<script>alert(1)</script>\"'&";
+    let shown = "&lt;script&gt;alert(1)&lt;/script&gt;&quot;&#39;&amp;";
+    let mut list = test_list(app, &real.key, 2, &test_module(2), None);
+    list.data = format!("data {bad}");
+    list.important_at = 2;
+    list.urgent_at = 2;
+    list.made_for = list.short_name();
+    let list_bytes = list.encode().unwrap();
+    let list_name = sha256(&list_bytes);
+    let signed_list = real.keys.signed(None, &list_bytes).unwrap();
+    let signed_name = sha256(&signed_list);
+    let slip = Slip {
+        app: app.into(),
+        number: 2,
+        version: format!("$(x)`{bad}"),
+        at: 1_800_000_000,
+        by: format!("by {bad}"),
+        after: Some(real.slip),
+        lists: vec![Listed {
+            list: list_name,
+            went: Went::Air(signed_name),
+        }],
+        ..Default::default()
+    };
+    let signed_slip = real.keys.signed(None, slip.encode().as_bytes()).unwrap();
+    {
+        let owner = test_owner(&real.core);
+        let module = test_module(2);
+        owner
+            .put(app, drip_server_core::Part::File(sha256(&module)), &module)
+            .unwrap();
+        owner
+            .put(
+                app,
+                drip_server_core::Part::Paper(signed_name),
+                &signed_list,
+            )
+            .unwrap();
+        owner
+            .release(
+                app,
+                test_seen(&real.core, app),
+                &signed_slip,
+                drip_server_core::Delivery::Default,
+            )
+            .unwrap();
+    }
+    real.slip = sha256(&signed_slip);
+    let cookie = real.login();
+    for path in [
+        "",
+        "/in.example",
+        "/in.example/releases",
+        "/in.example/changes",
+    ] {
+        let got = real.get(path, &cookie);
+        assert_eq!(got.status, 200, "{path}: {}", got.body);
+        got.lacks("<script");
+        got.lacks("alert(1)</");
+        got.lacks("--to $(x)");
+    }
+    let got = real.get("/in.example", &cookie);
+    got.has(&format!("<bdi>data {shown}</bdi>"));
+    got.has(&format!("<bdi>by {shown}</bdi> made it"));
+    got.has(&format!("version <bdi>$(x)`{shown}</bdi>"));
+    got.has("<strong>Urgent</strong>");
+    // Every page keeps the same rules, also one that says no.
+    for got in [
+        real.get("", &cookie),
+        real.get("/in.example", &cookie),
+        real.get("/in.other", &cookie),
+        real.get("/x", &cookie),
+        real.get("", ""),
+    ] {
+        assert_eq!(
+            got.header("Content-Security-Policy"),
+            Some(
+                "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+            )
+        );
+        assert_eq!(got.header("Cache-Control"), Some("no-store"));
+        assert_eq!(got.header("X-Frame-Options"), Some("DENY"));
+        assert_eq!(got.header("Content-Type"), Some("text/html; charset=utf-8"));
+        for no in [" style=", " src=", "href=\"http", "url("] {
+            got.lacks(no);
+        }
+    }
+    let style = real.get("/style", "");
+    assert_eq!(
+        style.header("Content-Type"),
+        Some("text/css; charset=utf-8")
+    );
+    assert!(!style.body.contains("url(") && !style.body.contains("@import"));
+}
+
+#[test]
+fn dashboard_shows_release_pages_and_damage_without_hiding_others() {
+    use drip_server_core::{Query, View};
+    let mut real = DashServer::new("dash-peek");
+    let app = "in.example";
+    for number in 2..=52 {
+        real.publish(number);
+    }
+    let cookie = real.login();
+    let page = real.get(&format!("/{app}"), &cookie);
+    assert_eq!(page.status, 200, "{}", page.body);
+    page.has("All 52 releases");
+    page.has("<h3>Release 52,");
+    page.has("<h3>Release 43,");
+    page.lacks("<h3>Release 42,");
+    let all = real.get(&format!("/{app}/releases"), &cookie);
+    assert_eq!(all.status, 200, "{}", all.body);
+    all.has("<h3>Release 52,");
+    all.has("<h3>Release 3,");
+    all.lacks("<h3>Release 2,");
+    all.has(&format!(
+        "href=\"/ext/dashboard/{app}/releases/2\">Older ones</a>"
+    ));
+    let older = real.get(&format!("/{app}/releases/2"), &cookie);
+    assert_eq!(older.status, 200, "{}", older.body);
+    older.has("<h3>Release 2,");
+    older.has("<h3>Release 1,");
+    older.lacks("Older ones");
+    assert_eq!(real.get(&format!("/{app}/releases/x"), &cookie).status, 404);
+
+    // A missing or damaged list is shown in its card; other releases and apps stay.
+    let paper = {
+        let owner = test_owner(&real.core);
+        let View::App { state, .. } = owner.state(Query::App(app)).unwrap() else {
+            unreachable!()
+        };
+        state.slips[&52]
+            .1
+            .lists
+            .iter()
+            .find_map(|listed| match listed.went {
+                drip_release::Went::Air(signed) => Some(signed),
+                _ => None,
+            })
+            .unwrap()
+    };
+    std::fs::write(
+        real.home.join(format!("store/apps/{app}/papers/{paper}")),
+        b"x",
+    )
+    .unwrap();
+    let damaged = real.get(&format!("/{app}"), &cookie);
+    assert_eq!(damaged.status, 200, "{}", damaged.body);
+    damaged.has("Its list is missing or damaged here");
+    std::fs::create_dir_all(real.home.join("store/apps/in.broken/log")).unwrap();
+    std::fs::write(real.home.join("store/apps/in.broken/log/1"), b"x").unwrap();
+    let overview = real.get("", &cookie);
+    assert_eq!(overview.status, 200, "{}", overview.body);
+    overview.has("apps/in.broken/log/1 on the server is damaged");
+    overview.has("in.example");
+    overview.has("Last change:");
+}
+
+#[test]
+fn back_to_app_lands_in_affected_channels_and_shows_in_dashboard() {
+    use drip_engine::release::{List, sha256};
+    use drip_release::{BackTo, Listed, Slip, Went};
+    use drip_server_core::{Delivery, Part, Query, View};
+    let mut real = DashServer::new("to-app-dash");
+    let app = "in.example";
+    real.publish(2);
+    let room_before = match test_owner(&real.core).state(Query::App(app)).unwrap() {
+        View::App { state, .. } => state.room,
+        _ => unreachable!(),
+    };
+    let mut list = List {
+        app: app.into(),
+        number: 3,
+        made_at: 1_800_000_000,
+        key: real.key.clone(),
+        files: vec![],
+        to_app: true,
+        data: "Back to app".into(),
+        ..Default::default()
+    };
+    list.made_for = list.short_name();
+    let list_bytes = list.encode().unwrap();
+    let list_name = sha256(&list_bytes);
+    let signed_list = real.keys.signed(None, &list_bytes).unwrap();
+    let signed_name = sha256(&signed_list);
+    let slip = Slip {
+        app: app.into(),
+        number: 3,
+        version: "1.2".into(),
+        at: 1_800_000_000,
+        by: "Ann".into(),
+        after: Some(real.slip),
+        back_to: Some(BackTo::App),
+        lists: vec![Listed {
+            list: list_name,
+            went: Went::Air(signed_name),
+        }],
+        ..Default::default()
+    };
+    let signed_slip = real.keys.signed(None, slip.encode().as_bytes()).unwrap();
+    {
+        let owner = test_owner(&real.core);
+        owner
+            .put(app, Part::Paper(signed_name), &signed_list)
+            .unwrap();
+        owner
+            .release(
+                app,
+                test_seen(&real.core, app),
+                &signed_slip,
+                Delivery::Default,
+            )
+            .unwrap();
+    }
+    real.slip = sha256(&signed_slip);
+    let state = match test_owner(&real.core).state(Query::App(app)).unwrap() {
+        View::App { state, .. } => *state,
+        _ => unreachable!(),
+    };
+    assert_eq!(state.channels["main"].at(), 3);
+    assert_eq!(state.room, room_before);
+    real.publish(4);
+    let cookie = real.login();
+    let page = real.get(&format!("/{app}"), &cookie);
+    assert_eq!(page.status, 200, "{}", page.body);
+    page.has("It went back to the release inside each app, without a download");
+    page.has("made release 3, version 1.2, back to the app");
+    page.has("drip rollback app.drip AndroidManifest.xml --to-app --send");
 }

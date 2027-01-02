@@ -446,7 +446,7 @@ fn two_channels_never_share_a_folder() {
     assert_eq!(preview.latest().unwrap(), None);
 }
 
-fn http(address: std::net::SocketAddr, request: &str) -> String {
+pub(crate) fn http(address: std::net::SocketAddr, request: &str) -> String {
     use std::io::{Read, Write};
     let mut stream = std::net::TcpStream::connect(address).unwrap();
     stream.write_all(request.as_bytes()).unwrap();
@@ -2545,4 +2545,666 @@ fn check_reports_missing_and_damaged_files_without_changing_them() {
     assert_eq!(std::fs::read(&plain).unwrap(), b"not the module");
     std::fs::write(&plain, &module).unwrap();
     crate::check::check(&home).unwrap();
+}
+
+/// The raw status and body of one request over loopback, for binary answers.
+fn raw_http(
+    address: std::net::SocketAddr,
+    method: &str,
+    path: &str,
+    headers: &str,
+    body: &[u8],
+) -> (u16, Vec<u8>) {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(address).unwrap();
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(20)))
+        .unwrap();
+    let head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: x\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(&[head.as_bytes(), body].concat()).unwrap();
+    let mut all = Vec::new();
+    stream.read_to_end(&mut all).unwrap();
+    let at = all.windows(4).position(|it| it == b"\r\n\r\n").unwrap();
+    let head = std::str::from_utf8(&all[..at]).unwrap();
+    let status = head
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .parse::<u16>()
+        .unwrap();
+    (status, all[at + 4..].to_vec())
+}
+
+#[test]
+fn bucket_meta_distinguishes_prefix_names() {
+    let (temp, fake) = (Temp::new("prefix-meta"), Fake::new());
+    let settings = settings(&fake, &temp, "prefix-meta");
+    let bstore = store(&settings);
+    let bytes = test_module(123);
+    let hash = drip_engine::release::sha256(&bytes);
+    let plain_path = format!("files/{hash}");
+    let gz_path = format!("files/{hash}.gz");
+    let plain_time = 1_750_000_000;
+    let gz_time = 1_760_000_000;
+    fake.clock.store(plain_time, Ordering::SeqCst);
+    bstore.replace(&plain_path, &bytes).unwrap();
+    fake.clock.store(gz_time, Ordering::SeqCst);
+    bstore.replace(&gz_path, b"packed").unwrap();
+    assert_eq!(
+        bstore.meta(&plain_path).unwrap(),
+        Some(drip_server_core::Meta {
+            size: bytes.len() as u64,
+            modified: plain_time,
+        })
+    );
+    assert_eq!(
+        bstore.meta(&gz_path).unwrap(),
+        Some(drip_server_core::Meta {
+            size: 6,
+            modified: gz_time,
+        })
+    );
+    bstore.remove(&plain_path).unwrap();
+    assert_eq!(bstore.meta(&plain_path).unwrap(), None);
+    assert_eq!(
+        bstore.meta(&gz_path).unwrap(),
+        Some(drip_server_core::Meta {
+            size: 6,
+            modified: gz_time,
+        })
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn publish_custom(
+    core: &Arc<Core>,
+    keys: &drip_release::Keys,
+    app: &str,
+    key: &drip_server_core::Key,
+    seen: u64,
+    number: u64,
+    module: &[u8],
+    at: u64,
+    after: Option<drip_engine::release::Name>,
+    inside: bool,
+) -> (u64, drip_engine::release::Name) {
+    use drip_engine::release::{File, List, sha256};
+    use drip_release::{Listed, Slip, Went};
+    use drip_server_core::{Delivery, Part};
+    let file = File {
+        name: sha256(module),
+        size: module.len() as u32,
+    };
+    let mut list = List {
+        app: app.into(),
+        number,
+        made_at: at,
+        key: key.clone(),
+        files: vec![file],
+        ..Default::default()
+    };
+    list.made_for = list.short_name();
+    let list_bytes = list.encode().unwrap();
+    let list_name = sha256(&list_bytes);
+    let owner = test_owner(core);
+    owner.put(app, Part::File(file.name), module).unwrap();
+    let mut slip = Slip {
+        app: app.into(),
+        number,
+        version: format!("1.{}", number - 1),
+        at,
+        by: "Ann".into(),
+        after,
+        ..Default::default()
+    };
+    if inside {
+        let engine = b"engine\n".to_vec();
+        let engine_name = sha256(&engine);
+        owner.put(app, Part::Paper(list_name), &list_bytes).unwrap();
+        owner.put(app, Part::Paper(engine_name), &engine).unwrap();
+        slip.build = Some((1, list_name, engine_name));
+        slip.lists.push(Listed {
+            list: list_name,
+            went: Went::Inside,
+        });
+    } else {
+        let signed = keys.signed(None, &list_bytes).unwrap();
+        let signed_name = sha256(&signed);
+        owner.put(app, Part::Paper(signed_name), &signed).unwrap();
+        slip.lists.push(Listed {
+            list: list_name,
+            went: Went::Air(signed_name),
+        });
+    }
+    let signed_slip = keys.signed(None, slip.encode().as_bytes()).unwrap();
+    let receipt = owner
+        .release(app, seen, &signed_slip, Delivery::Default)
+        .unwrap();
+    (receipt.seen, sha256(&signed_slip))
+}
+
+#[test]
+fn prune_on_bucket_handles_pagination_and_exact_sizes() {
+    use drip_server_core::PruneOptions;
+    use std::collections::BTreeMap;
+    let (temp, fake) = (Temp::new("prune-bucket-pages"), Fake::new());
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let old_time = now - 60 * 86_400;
+    fake.clock.store(old_time, Ordering::SeqCst);
+    let settings = settings(&fake, &temp, "prune-pages");
+    let core =
+        Arc::new(Core::open_with_clock(settings.storage().unwrap(), move || old_time).unwrap());
+    let (keys, key) = test_keys(&temp);
+    let app = "in.example";
+    let mut seen = test_owner(&core)
+        .register(app, key.clone(), keys.second_public().unwrap())
+        .unwrap()
+        .seen;
+    let mut hashes = BTreeMap::new();
+    let mut after = None;
+    for number in 1..=8 {
+        let module = test_module(number);
+        let (next, slip) = publish_custom(
+            &core,
+            &keys,
+            app,
+            &key,
+            seen,
+            number,
+            &module,
+            old_time,
+            after,
+            number == 1,
+        );
+        hashes.insert(number, drip_engine::release::sha256(&module));
+        seen = next;
+        after = Some(slip);
+    }
+    let options = PruneOptions {
+        keep: 2,
+        older_than: 30 * 86_400,
+    };
+    let plan = core.candidates(options).unwrap();
+    assert_eq!(plan.kept_files, 3);
+    assert_eq!(plan.remove.len(), 5);
+    assert!(plan.remove_bytes() > 0);
+    let done = core.prune(options).unwrap();
+    assert_eq!(done.removed, 5);
+    assert_eq!(done.freed_bytes, plan.remove_bytes());
+    let bstore = store(&settings);
+    for number in 2..=6 {
+        assert!(
+            bstore
+                .read(&format!("files/{}", hashes[&number]), 4 << 20)
+                .unwrap()
+                .is_none()
+        );
+    }
+    for number in [1, 7, 8] {
+        assert!(
+            bstore
+                .read(&format!("files/{}", hashes[&number]), 4 << 20)
+                .unwrap()
+                .is_some()
+        );
+    }
+}
+
+#[test]
+fn public_file_request_and_unauthenticated_api_never_touch_or_write() {
+    use std::sync::atomic::AtomicU64;
+    let (temp, fake) = (Temp::new("prune-auth"), Fake::new());
+    let settings = settings(&fake, &temp, "prune-auth");
+    let now = Arc::new(AtomicU64::new(NOW));
+    let clock = now.clone();
+    let core = Arc::new(
+        Core::open_with_clock(settings.storage().unwrap(), move || {
+            clock.load(Ordering::SeqCst)
+        })
+        .unwrap(),
+    );
+    let (keys, key) = test_keys(&temp);
+    let app = "in.example";
+    let seen = test_owner(&core)
+        .register(app, key.clone(), keys.second_public().unwrap())
+        .unwrap()
+        .seen;
+    let module = test_module(1);
+    publish_custom(&core, &keys, app, &key, seen, 1, &module, NOW, None, true);
+    let hash = drip_engine::release::sha256(&module);
+    let setup = Setup::with_core(settings, core).unwrap();
+    let running = setup
+        .build(&[&logins])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    fake.asked.lock().unwrap().clear();
+    let (status, body) = raw_http(address, "GET", &format!("/files/{hash}"), "", b"");
+    assert_eq!(status, 200);
+    assert_eq!(body, module);
+    let (status, _) = raw_http(
+        address,
+        "POST",
+        &format!("/v1/parts/{app}"),
+        "Content-Type: application/json\r\n",
+        br#"{"missing":[]}"#,
+    );
+    assert_eq!(status, 401);
+    let (status, _) = raw_http(
+        address,
+        "PUT",
+        &format!(
+            "/v1/put/{app}/file/{}",
+            drip_engine::release::sha256(b"stranger")
+        ),
+        "Content-Type: application/octet-stream\r\n",
+        b"stranger",
+    );
+    assert_eq!(status, 401);
+    let (status, _) = raw_http(
+        address,
+        "POST",
+        &format!("/v1/release/{app}/1"),
+        "Content-Type: application/octet-stream\r\n",
+        b"x",
+    );
+    assert_eq!(status, 401);
+    let asked = fake.asked.lock().unwrap();
+    let writes: Vec<&String> = asked
+        .iter()
+        .filter(|req| req.starts_with("PUT ") || req.starts_with("DELETE "))
+        .collect();
+    assert!(
+        writes.is_empty(),
+        "stranger caused bucket writes: {writes:?}"
+    );
+}
+
+#[test]
+fn it_says_when_everybody_can_read_who_made_a_release() {
+    let (temp, fake) = (Temp::new("public-history"), Fake::new());
+    let settings = settings(&fake, &temp, "public-history");
+    let core = Arc::new(Core::open(settings.storage().unwrap()).unwrap());
+    let (keys, key) = test_keys(&temp);
+    let app = "in.example";
+    let seen = test_owner(&core)
+        .register(app, key.clone(), keys.second_public().unwrap())
+        .unwrap()
+        .seen;
+    publish_custom(
+        &core,
+        &keys,
+        app,
+        &key,
+        seen,
+        1,
+        &test_module(1),
+        NOW,
+        None,
+        true,
+    );
+    fake.public.store(true, Ordering::SeqCst);
+    let err = Core::open(settings.storage().unwrap()).err().unwrap();
+    assert!(
+        err.to_string().contains("App histories must be private"),
+        "{err}"
+    );
+    let err = crate::check::check(&settings.home).unwrap_err();
+    assert!(
+        err.contains("Warning: everybody can read `apps/` in the bucket"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_bucket_that_is_away_changes_nothing_for_phones() {
+    use drip_engine::release::{List, sha256};
+    use drip_release::{Listed, Slip, Went};
+    use drip_server_core::{Builder, Delivery, Part, Query, Trouble};
+    use std::sync::atomic::AtomicBool;
+    let (temp, fake) = (Temp::new("bucket-away"), Fake::new());
+    let settings = settings(&fake, &temp, "bucket-away");
+    let core = Arc::new(Core::open_with_clock(settings.storage().unwrap(), || NOW).unwrap());
+    let (keys, key) = test_keys(&temp);
+    let app = "in.example";
+    let seen = test_owner(&core)
+        .register(app, key.clone(), keys.second_public().unwrap())
+        .unwrap()
+        .seen;
+    let (seen, build_slip) = publish_build(&core, &keys, app, &key, seen);
+    let (seen, air_slip) = publish_air(
+        &core,
+        &keys,
+        app,
+        &key,
+        seen,
+        2,
+        build_slip,
+        None,
+        Delivery::Default,
+    );
+    let module = test_module(3);
+    let mut list = List {
+        app: app.into(),
+        number: 3,
+        made_at: NOW,
+        key: key.clone(),
+        files: vec![drip_engine::release::File {
+            name: sha256(&module),
+            size: module.len() as u32,
+        }],
+        ..Default::default()
+    };
+    list.made_for = list.short_name();
+    let short = list.short_name();
+    let list_bytes = list.encode().unwrap();
+    let list_name = sha256(&list_bytes);
+    let signed_list = keys.signed(None, &list_bytes).unwrap();
+    let signed_name = sha256(&signed_list);
+    let slip = Slip {
+        app: app.into(),
+        number: 3,
+        version: "1.2".into(),
+        at: NOW,
+        by: "Ann".into(),
+        after: Some(air_slip),
+        lists: vec![Listed {
+            list: list_name,
+            went: Went::Air(signed_name),
+        }],
+        ..Default::default()
+    };
+    let signed_slip = keys.signed(None, slip.encode().as_bytes()).unwrap();
+    {
+        let owner = test_owner(&core);
+        owner
+            .put(app, Part::File(sha256(&module)), &module)
+            .unwrap();
+        owner
+            .put(app, Part::Paper(signed_name), &signed_list)
+            .unwrap();
+    }
+    let gone = Arc::new(AtomicBool::new(false));
+    let is_gone = gone.clone();
+    *fake.plan.lock().unwrap() = Box::new(move |_, what| {
+        if is_gone.load(Ordering::SeqCst) {
+            return Act::Lost;
+        }
+        is_gone.store(
+            what.starts_with("PUT ") && what.ends_with("/log/4"),
+            Ordering::SeqCst,
+        );
+        Act::Good
+    });
+    let receipt = {
+        let owner = test_owner(&core);
+        owner
+            .release(app, seen, &signed_slip, Delivery::Default)
+            .unwrap()
+    };
+    assert!(receipt.late);
+    let view = test_owner(&core).state(Query::App(app));
+    match view {
+        Err(Trouble::Disk(error)) => {
+            assert!(!error.to_string().contains(SECRET));
+        }
+        other => panic!("expected an away bucket, got {other:?}"),
+    }
+    let running = Builder::new(core.clone()).start("127.0.0.1:0").unwrap();
+    let list_path = format!("/{app}/main/{short}/0.list");
+    let (status, body) = raw_http(running.address, "GET", &list_path, "", b"");
+    assert_eq!(status, 500);
+    assert!(!String::from_utf8_lossy(&body).contains(SECRET));
+    *fake.plan.lock().unwrap() = Box::new(|_, _| Act::Good);
+    core.repair(app).unwrap();
+    let (status, body) = raw_http(running.address, "GET", &list_path, "", b"");
+    assert_eq!(status, 200);
+    assert_eq!(body, signed_list);
+}
+
+#[test]
+fn counts_flush_from_two_servers_on_one_bucket() {
+    let (temp, fake) = (Temp::new("counts-bucket"), Fake::new());
+    let settings = settings(&fake, &temp, "counts-bucket");
+    let store: Arc<dyn Store> = settings.storage().unwrap().into();
+    let app = "in.example";
+    let a = crate::counts::Counts::open(crate::Own::new(store.clone(), "counts").unwrap(), None)
+        .unwrap();
+    let b = crate::counts::Counts::open(crate::Own::new(store.clone(), "counts").unwrap(), None)
+        .unwrap();
+    let day = &drip_release::when(NOW)[..10];
+    let body = format!(
+        "drip counts 1\nmsg 0000000000000000\napp {app}\nrelease 1\nday {day}\nstarts 1\nbad 0\nbug_starts 0\ncrashes 0\n"
+    );
+    for counts in [&a, &b] {
+        counts.take(app, body.as_bytes(), NOW, |_, _| true).unwrap();
+        counts.flush().unwrap();
+    }
+    let paths = store.list_deep("own/counts/in.example", 1).unwrap();
+    assert_eq!(paths.len(), 2);
+    let report = a.report(app, NOW, crate::counts::oldest(NOW)).unwrap();
+    let json = String::from_utf8(report.json(app, |_| true)).unwrap();
+    assert!(json.contains("\"starts\":2"), "{json}");
+}
+
+#[test]
+fn of_two_programs_with_one_bucket_each_change_counts() {
+    use drip_server_core::{Command, Query, Trouble, View};
+    use std::thread;
+    let (temp, fake) = (Temp::new("two-programs"), Fake::new());
+    let settings = settings(&fake, &temp, "two-programs");
+    let app = "in.example";
+    let core = Core::open(settings.storage().unwrap()).unwrap();
+    let (keys, key) = test_keys(&temp);
+    test_owner(&core)
+        .register(app, key, keys.second_public().unwrap())
+        .unwrap();
+    let barrier = std::sync::Barrier::new(4);
+    thread::scope(|scope| {
+        for who in 0..4 {
+            let settings = settings.clone();
+            let barrier = &barrier;
+            scope.spawn(move || {
+                let core = Core::open(settings.storage().unwrap()).unwrap();
+                let owner = core
+                    .context("worker", &["*"], &["*"], &TEST_ACTIONS)
+                    .unwrap();
+                barrier.wait();
+                for at in 0..4 {
+                    let name = format!("c-{who}-{at}");
+                    loop {
+                        let seen = match owner.state(Query::App(app)).unwrap() {
+                            View::App { seen, .. } => seen,
+                            _ => unreachable!(),
+                        };
+                        match owner.change(app, seen, &name, Command::Create, "test") {
+                            Ok(_) => break,
+                            Err(Trouble::Changed(_)) => continue,
+                            Err(why) => panic!("{why:?}"),
+                        }
+                    }
+                }
+            });
+        }
+    });
+    let state = match test_owner(&core).state(Query::App(app)).unwrap() {
+        View::App { state, .. } => *state,
+        _ => unreachable!(),
+    };
+    assert_eq!(state.channels.len(), 17);
+}
+
+#[test]
+fn late_crashes_trip_stop_bad_and_respect_per_id_limit() {
+    use drip_server_core::{Action, Delivery, Folder, Rollout};
+    use std::sync::atomic::AtomicU64;
+    let temp = Temp::new("guard-late");
+    let home = temp.0.join("home");
+    crate::new(&home).unwrap();
+    let now = Arc::new(AtomicU64::new(NOW));
+    let clock = now.clone();
+    let store_path = temp.0.join("store");
+    let core = Arc::new(
+        Core::open_with_clock(Box::new(Folder::new(&store_path).unwrap()), move || {
+            clock.load(Ordering::SeqCst)
+        })
+        .unwrap(),
+    );
+    let (keys, key) = test_keys(&temp);
+    let app = "in.example";
+    let seen = test_owner(&core)
+        .register(app, key.clone(), keys.second_public().unwrap())
+        .unwrap()
+        .seen;
+    let (seen, build_slip) = publish_build(&core, &keys, app, &key, seen);
+    publish_air(
+        &core,
+        &keys,
+        app,
+        &key,
+        seen,
+        2,
+        build_slip,
+        None,
+        Delivery::With(Rollout::decode("10").unwrap()),
+    );
+    let mut settings = Settings::read(&home).unwrap();
+    settings.store = store_path;
+    settings.listen = "127.0.0.1:0".parse().unwrap();
+    let setup = Setup::with_core(settings, core.clone()).unwrap();
+    let live_counts = setup.counts_with(None).unwrap();
+    let own = setup.own("stop_bad").unwrap();
+    let job = core
+        .context(
+            "the counts",
+            &["*"],
+            &["*"],
+            &[Action::State, Action::Stop, Action::Revert],
+        )
+        .unwrap();
+    own.values(app, "main")
+        .unwrap()
+        .change(0, "ann", "test", "rule on\ntake_back false")
+        .unwrap();
+    take_counts(&live_counts, NOW, app, 1, 0..100, 10, 0);
+    take_counts(&live_counts, NOW, app, 2, 0..100, 4, 0);
+    let day = drip_release::when(NOW)[..10].to_string();
+    let send_late = |phone_id: u64, seq: u64, late: u64| {
+        let msg = (2u64 << 32) | (seq << 16) | phone_id;
+        let body = format!(
+            "drip counts 1\nmsg {msg:016x}\napp {app}\nrelease 2\nday {day}\nid {phone_id:032x}\nid_source random\nstarts 0\nbad 0\nbug_starts 0\ncrashes 0\nlate_crashes {late}\n"
+        );
+        live_counts
+            .take(app, body.as_bytes(), NOW, |_, _| true)
+            .map(|_| ())
+    };
+    let bad_without_start = format!(
+        "drip counts 1\nmsg ffffffffffffffff\napp {app}\nrelease 2\nday {day}\nid {:032x}\nid_source random\nstarts 0\nbad 1\nbug_starts 0\ncrashes 1\n",
+        1u64
+    );
+    assert_eq!(
+        live_counts.take(app, bad_without_start.as_bytes(), NOW, |_, _| true),
+        Err(400)
+    );
+    assert_eq!(send_late(0, 1, 36), Ok(()));
+    assert_eq!(send_late(0, 2, 1), Err(429));
+    now.store(NOW + 86_400, Ordering::SeqCst);
+    crate::stop_bad::look(&job, &own, &live_counts, &Default::default());
+    assert_eq!(
+        test_channel(&core, app, "main")
+            .going
+            .as_ref()
+            .map(|it| it.release),
+        Some(2),
+        "one phone must not stop a release"
+    );
+    for phone_id in 1..5 {
+        assert_eq!(send_late(phone_id, 1, 5), Ok(()));
+    }
+    live_counts.flush().unwrap();
+    crate::stop_bad::look(&job, &own, &live_counts, &Default::default());
+    let channel = test_channel(&core, app, "main");
+    assert!(channel.going.is_none());
+    assert_eq!(channel.at(), 1);
+    assert!(channel.stopped.contains(&2));
+    let report = live_counts
+        .report(app, NOW + 86_400, crate::counts::oldest(NOW + 86_400))
+        .unwrap();
+    let json = String::from_utf8(report.json(app, |_| true)).unwrap();
+    assert!(json.contains("\"late_crashes\":56"), "{json}");
+}
+
+#[test]
+fn a_guard_holds_while_a_plan_goes_on() {
+    use drip_engine::release::Rule;
+    use drip_server_core::{Action, Delivery, Folder, Rollout, Shares};
+    use std::sync::atomic::AtomicU64;
+    let temp = Temp::new("guard-plan");
+    let home = temp.0.join("home");
+    crate::new(&home).unwrap();
+    let now = Arc::new(AtomicU64::new(NOW));
+    let clock = now.clone();
+    let store_path = temp.0.join("store");
+    let core = Arc::new(
+        Core::open_with_clock(Box::new(Folder::new(&store_path).unwrap()), move || {
+            clock.load(Ordering::SeqCst)
+        })
+        .unwrap(),
+    );
+    let (keys, key) = test_keys(&temp);
+    let app = "in.example";
+    let seen = test_owner(&core)
+        .register(app, key.clone(), keys.second_public().unwrap())
+        .unwrap()
+        .seen;
+    let (seen, build_slip) = publish_build(&core, &keys, app, &key, seen);
+    publish_air(
+        &core,
+        &keys,
+        app,
+        &key,
+        seen,
+        2,
+        build_slip,
+        None,
+        Delivery::With(Rollout {
+            shares: Shares::read("10, 100 after 1d").unwrap(),
+            rule: Rule::all(),
+            hours: None,
+            at: None,
+        }),
+    );
+    let mut settings = Settings::read(&home).unwrap();
+    settings.store = store_path;
+    settings.listen = "127.0.0.1:0".parse().unwrap();
+    let setup = Setup::with_core(settings, core.clone()).unwrap();
+    let live_counts = setup.counts_with(None).unwrap();
+    let own = setup.own("stop_bad").unwrap();
+    let job = core
+        .context(
+            "the counts",
+            &["*"],
+            &["*"],
+            &[Action::State, Action::Stop, Action::Revert],
+        )
+        .unwrap();
+    own.values(app, "main")
+        .unwrap()
+        .change(0, "ann", "test", "rule on\ntake_back false")
+        .unwrap();
+    take_counts(&live_counts, NOW, app, 2, 0..50, 4, 4);
+    now.store(NOW + 3_600, Ordering::SeqCst);
+    crate::stop_bad::look(&job, &own, &live_counts, &Default::default());
+    now.store(NOW + 2 * 86_400, Ordering::SeqCst);
+    run_plans(&core);
+    let channel = test_channel(&core, app, "main");
+    assert_eq!(channel.at(), 1);
+    assert!(channel.going.is_none());
 }

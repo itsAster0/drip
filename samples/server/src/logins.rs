@@ -335,7 +335,7 @@ impl Logins {
         let mut all = read_file(&self.path)?;
         if all.iter().any(|it| it.name == name) {
             return Err(format!(
-                "`{name}` has a login already\n  Fix: `drip-server-sample logout` takes it away first"
+                "`{name}` has a login already\n  Fix: `drip-server logout` takes it away first"
             ));
         }
         let secret = crate::random().map_err(|error| format!("/dev/urandom: {error}"))?;
@@ -624,7 +624,7 @@ mod tests {
         assert!(logins.actor(&format!("ann:{}", "0".repeat(64))).is_none());
         assert_eq!(
             crate::logins::make_login(&temp.0, "ann", &[]).unwrap_err(),
-            "`ann` has a login already\n  Fix: `drip-server-sample logout` takes it away first"
+            "`ann` has a login already\n  Fix: `drip-server logout` takes it away first"
         );
     }
 

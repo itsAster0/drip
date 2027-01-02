@@ -125,16 +125,17 @@ Every five minutes and on a clean server stop each writer creates a new
 joins parts into an immutable `snap-<k>` with a sorted list of every folded part name. Only one
 writer can create that generation. Parts and old snapshots go after publication. Readers take
 the highest generation and unlisted parts, listing again if a file disappears. Each file has a checksum.
-The server removes days outside `counts_days` (90 by default). A kill can lose the last five
+The server removes days older than 90 UTC days. A kill can lose the last five
 minutes, longer during a store outage. A retry on another machine or after a restart can count twice.
 
 `drip counts app.drip` uses a login for `GET /ext/counts/<app>` and prints the report in the words above; `--json` prints the part's JSON as it is. A server without the counts part says that it takes no counts. The same report at
-`/dashboard/<app>/counts` needs a browser login. It includes unsaved counts from this server,
-reporting phone counts and last-day shares for each release, and a 14-day breakdown of reporting
-phones by release (a phone that updates during a day counts in both releases for that day).
+`/ext/dashboard/<app>/counts` needs a browser login. It includes unsaved counts from this server,
+a row for each day, release and channel with reporting phones, starts, bugs and memory, and a
+table of reporting phones by day and release (a phone that updates during a day counts in both
+releases for that day).
 Files never change, so up to 16 MB of joined days stay in memory and the next look fetches only what is new.
 A day with a damaged file is left out, and the report names it. Other days and apps go on.
-To bound the size of bug lists, only the newest 1,024 release rows fit. Day and month totals include all releases.
+Rows are bounded by the 90 retained days and 256 groups per day and app.
 The warning compares consecutive reported releases with at least 200 starts each and at least five
 affected starts now. A rise above three pooled standard errors in the rate of memory warnings, hard
 failures, bad starts or crashes gets a warning. This filters small samples. It cannot establish cause,
@@ -189,7 +190,7 @@ With 100,000 phones every day, one release, build, channel and writer, one healt
 and no bugs, 90 days made 25,920 five-minute parts (111,741,120 bytes). Hourly compaction left
 90 snapshots totaling 1,128,564 bytes in the folder store. That schedule takes 88,380 object
 operations plus hourly scans. Bucket versions and backups cost extra. Reproduce on Linux with
-`cargo test --release -p drip-server --lib measure_counts -- --ignored --nocapture`.
+`cargo test --release -p drip-server --lib measure_counts_bucket -- --ignored --nocapture`.
 
 
 The same release demo on an idle Android 14 x86_64 emulator, speed-compiled. Each of 30 rounds force-stopped

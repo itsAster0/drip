@@ -485,3 +485,245 @@ fn flush_writes_parts_and_drop_writes_the_last_days() {
     let names = store.list("in.example/2026-12-26").unwrap();
     assert_eq!(names.len(), 2);
 }
+
+/// A store that stops before or after one of its writes. After `end`, it writes again.
+struct Stopping {
+    inner: Own,
+    steps: std::sync::atomic::AtomicUsize,
+    at: usize,
+    after: bool,
+    active: std::sync::atomic::AtomicBool,
+    stopped: std::sync::atomic::AtomicBool,
+}
+
+impl Stopping {
+    fn new(inner: Own, at: usize, after: bool) -> Self {
+        Self {
+            inner,
+            steps: std::sync::atomic::AtomicUsize::new(0),
+            at,
+            after,
+            active: std::sync::atomic::AtomicBool::new(true),
+            stopped: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    fn step<T>(&self, write: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+        use std::sync::atomic::Ordering;
+        if self.active.load(Ordering::SeqCst) && self.stopped.load(Ordering::SeqCst) {
+            return Err(io::ErrorKind::StorageFull.into());
+        }
+        let now = self.steps.fetch_add(1, Ordering::SeqCst);
+        if self.active.load(Ordering::SeqCst) && now == self.at {
+            self.stopped.store(true, Ordering::SeqCst);
+            if self.after {
+                write()?;
+            }
+            return Err(io::ErrorKind::StorageFull.into());
+        }
+        write()
+    }
+
+    fn end(&self) -> bool {
+        self.active
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        self.stopped
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl drip_server_core::Store for Stopping {
+    fn read(&self, path: &str, limit: usize) -> io::Result<Option<Vec<u8>>> {
+        drip_server_core::Store::read(&self.inner, path, limit)
+    }
+    fn create(&self, path: &str, bytes: &[u8]) -> io::Result<bool> {
+        self.step(|| drip_server_core::Store::create(&self.inner, path, bytes))
+    }
+    fn replace(&self, path: &str, bytes: &[u8]) -> io::Result<()> {
+        self.step(|| drip_server_core::Store::replace(&self.inner, path, bytes))
+    }
+    fn remove(&self, path: &str) -> io::Result<()> {
+        self.step(|| drip_server_core::Store::remove(&self.inner, path))
+    }
+    fn list(&self, folder: &str) -> io::Result<Vec<String>> {
+        drip_server_core::Store::list(&self.inner, folder)
+    }
+    fn meta(&self, path: &str) -> io::Result<Option<drip_server_core::Meta>> {
+        drip_server_core::Store::meta(&self.inner, path)
+    }
+    fn touch(&self, path: &str, bytes: &[u8]) -> io::Result<()> {
+        self.step(|| drip_server_core::Store::touch(&self.inner, path, bytes))
+    }
+}
+
+#[test]
+fn two_writers_and_a_stop_on_either_side_of_every_step() {
+    for after in [false, true] {
+        for step in 0..100 {
+            let temp = Temp::new(&format!("stop-{step}-{after}"));
+            let store = own(&temp);
+            let path = "in.example/2026-12-26";
+            let bytes = disk::encode(&sample(), &BTreeSet::new());
+            let part = |n| format!("{path}/part-0000000000000001-{n}");
+            store.create(&part(1), &bytes).unwrap();
+            disk::compact(&store, path).unwrap();
+            store.create(&part(2), &bytes).unwrap();
+            let stopping = Stopping::new(store.clone(), step, after);
+            let _ = disk::compact(&stopping, path);
+            let stopped = stopping.end();
+            // Lost acknowledgement. A re-created part has already been folded.
+            stopping.create(&part(2), &bytes).unwrap();
+            stopping.create(&part(3), &bytes).unwrap();
+            std::thread::scope(|s| {
+                for _ in 0..2 {
+                    s.spawn(|| disk::compact(&stopping, path).unwrap());
+                }
+            });
+            let total = disk::read(&stopping, path).unwrap();
+            assert_eq!(total.rows.values().next().unwrap().n[STARTS], 12);
+            assert_eq!(total.people[&(1, "main".into())].count(), 1);
+            if !stopped {
+                break;
+            }
+        }
+    }
+}
+
+#[test]
+fn oversized_snapshots_are_refused_by_the_store() {
+    let temp = Temp::new("large-counts");
+    let store = own(&temp);
+    let path = "in.example/2026-12-26/snap-1";
+    store.create(path, &[]).unwrap();
+    let file = std::fs::File::options()
+        .write(true)
+        .open(temp.0.join("store/own/counts").join(path))
+        .unwrap();
+    file.set_len((FILE_LIMIT + 1) as u64).unwrap();
+    assert!(matches!(
+        drip_server_core::Store::read(&store, path, FILE_LIMIT),
+        Err(e) if e.kind() == io::ErrorKind::InvalidData
+    ));
+}
+
+#[test]
+fn a_damaged_day_keeps_nothing_else_back() {
+    let temp = Temp::new("damaged-counts");
+    let store = own(&temp);
+    let good = disk::encode(&sample(), &BTreeSet::new());
+    let put = |app: &str, day: &str, bytes: &[u8]| {
+        let path = format!("{app}/{day}/part-0000000000000001-1");
+        assert!(store.create(&path, bytes).unwrap());
+    };
+    put("in.a", "2026-12-24", b"DC5 damaged");
+    put("in.a", "2026-12-25", &good);
+    put("in.b", "2026-12-25", &good);
+    assert!(disk::maintain(&store, date("2026-12-24").unwrap()).is_err());
+    for app in ["in.a", "in.b"] {
+        let folder = format!("{app}/2026-12-25");
+        assert_eq!(store.list(&folder).unwrap(), ["snap-1"]);
+    }
+    let now = date("2026-12-26").unwrap() * DAY;
+    let counts = Counts::open(store.clone(), None).unwrap();
+    let look = || {
+        let report = counts.report("in.a", now, now / DAY - 7).unwrap();
+        assert_eq!(report.damaged, ["2026-12-24"]);
+        let (rows, _) = report.view(|_| true);
+        assert!(!rows.is_empty());
+        assert!(rows.iter().all(|row| row.day == "2026-12-25"));
+        rows.iter().map(|row| row.starts).sum::<u64>()
+    };
+    assert_eq!(look(), 4);
+    // The same names need no second read. A new part does.
+    let snap = temp.0.join("store/own/counts/in.a/2026-12-25/snap-1");
+    let kept = std::fs::read(&snap).unwrap();
+    std::fs::write(&snap, b"not read").unwrap();
+    assert_eq!(look(), 4);
+    std::fs::write(&snap, kept).unwrap();
+    let part = "in.a/2026-12-25/part-0000000000000001-2";
+    assert!(store.create(part, &good).unwrap());
+    assert_eq!(look(), 8);
+}
+
+#[test]
+fn days_in_memory_have_a_limit() {
+    let seen = SeenDays::default();
+    let mut data = Day::default();
+    for r in 0..256 {
+        let sketch = data.people.entry((r, String::new())).or_default();
+        (0..300).for_each(|i| sketch.insert(hash(&format!("{r} {i}"))));
+    }
+    for day in 0..40 {
+        seen.day("in.a", day, &[], || Ok(data.clone())).unwrap();
+        let kept = seen.0.lock().unwrap();
+        assert!(kept.0 <= SEEN && !kept.1.is_empty());
+        assert_eq!(kept.0, kept.1.values().map(|it| it.size).sum::<usize>());
+    }
+}
+
+#[test]
+#[ignore = "90 days of 5-minute parts, 9 million phone ids"]
+fn measure_counts_bucket() {
+    let temp = Temp::new("volume");
+    let store = own(&temp);
+    let mut next = 0;
+    let mut uploaded = 0;
+    let mut calls = 0;
+    for day in 0..90 {
+        let path = format!("in.example/{}", stamp(date("2026-09-01").unwrap() + day));
+        for slot in 0..288 {
+            let mut data = Day::default();
+            let mut t = Totals::default();
+            for id in slot * 100000 / 288..(slot + 1) * 100000 / 288 {
+                data.people
+                    .entry((1, "main".into()))
+                    .or_default()
+                    .insert(hash(&format!("{id:032x}")));
+                t.n[STARTS] += 1;
+                t.n[KEYSTORE] += 1;
+                t.n[PEAK] += 1;
+            }
+            data.rows
+                .insert((1, "0123456789abcdef".into(), "main".into()), t);
+            let bytes = disk::encode(&data, &BTreeSet::new());
+            next += 1;
+            uploaded += bytes.len();
+            assert!(
+                store
+                    .create(&format!("{path}/part-0000000000000001-{next}"), &bytes)
+                    .unwrap()
+            );
+            calls += 1;
+            if slot % 12 == 11 {
+                disk::compact(&store, &path).unwrap();
+                // One list before, twelve part reads, create, list after, twelve deletes. The old snapshot adds a read and delete.
+                calls += 27 + if slot > 11 { 2 } else { 0 };
+            }
+        }
+        assert_eq!(
+            disk::read(&store, &path)
+                .unwrap()
+                .rows
+                .values()
+                .next()
+                .unwrap()
+                .n[STARTS],
+            100000
+        );
+    }
+    let paths = store.list_deep("in.example", 1).unwrap();
+    assert_eq!(paths.len(), 90);
+    let kept: usize = paths
+        .iter()
+        .map(|path| {
+            drip_server_core::Store::read(&store, path, FILE_LIMIT)
+                .unwrap()
+                .unwrap()
+                .len()
+        })
+        .sum();
+    println!(
+        "{next} parts, {uploaded} uploaded part bytes, {} snapshots, {kept} bytes, {calls} object operations plus hourly scans",
+        paths.len()
+    );
+}

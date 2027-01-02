@@ -14,6 +14,7 @@ mod bucket;
 mod check;
 mod counts;
 mod curl;
+#[allow(dead_code, clippy::needless_borrow, clippy::too_many_arguments)]
 mod dashboard;
 mod logins;
 mod outside;

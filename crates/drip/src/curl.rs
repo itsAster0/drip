@@ -1,4 +1,4 @@
-//! `curl` speaks HTTPS for the bucket and for `drip`, as `openssl` signs and `git` fetches: a program of its own that every computer has.
+//! `curl` speaks HTTPS for the server, as `openssl` signs and `git` fetches: a program of its own that every computer has.
 
 use std::fs::{self, DirBuilder};
 use std::io::{self, Read, Write};
@@ -8,8 +8,6 @@ use std::process::{Command, Stdio};
 
 /// Why no whole answer came.
 pub struct Broken {
-    /// Nothing was sent, so surely nothing was done either.
-    pub unsent: bool,
     pub why: String,
 }
 
@@ -42,7 +40,7 @@ pub fn run(config: &str, most: usize) -> (Vec<u8>, Option<Broken>) {
         Ok(child) => child,
         Err(error) => {
             let why = format!("`curl` can't be started: {error}");
-            return (vec![], Some(Broken { unsent: true, why }));
+            return (vec![], Some(Broken { why }));
         }
     };
     let mut input = child.stdin.take().expect("it was asked for");
@@ -66,16 +64,17 @@ pub fn run(config: &str, most: usize) -> (Vec<u8>, Option<Broken>) {
         }
     };
     let why = String::from_utf8_lossy(&ended.stderr).trim().to_string();
-    // A proxy or the name wasn't found, or nobody was there.
-    let unsent = matches!(ended.status.code(), Some(5..=7));
-    (out, Some(Broken { unsent, why }))
+    (out, Some(Broken { why }))
 }
 
 fn broken(why: &str) -> Broken {
-    Broken {
-        unsent: false,
-        why: why.into(),
-    }
+    Broken { why: why.into() }
+}
+
+fn random() -> io::Result<String> {
+    let mut bytes = [0; 32];
+    fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    Ok(drip_server_core::hex(&bytes))
 }
 
 /// A folder that only this user can read, for as long as a request takes: `curl` reads what it sends from a file.
@@ -83,7 +82,7 @@ pub struct Aside(pub PathBuf);
 
 impl Aside {
     pub fn new() -> io::Result<Self> {
-        let name = format!("drip-{}", crate::random()?);
+        let name = format!("drip-{}", random()?);
         let folder = std::env::temp_dir().join(name);
         DirBuilder::new().mode(0o700).create(&folder)?;
         Ok(Aside(folder))

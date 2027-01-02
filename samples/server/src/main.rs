@@ -1,4 +1,4 @@
-use drip_server_sample::*;
+use drip_server::*;
 
 fn main() -> std::process::ExitCode {
     serve(&[

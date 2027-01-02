@@ -50,6 +50,8 @@ and releases during pruning to avoid a race between checking a file's date and r
 Start with `events(app, None, limit)` and save `next` before admitting new changes. Pass that position
 to read what followed. Pass an empty text as `after` to read from the start. Save the next position after processing a page. A crash may repeat an id.
 One release may move several channels. A configured share of 100 can still have a rule.
+`State::json` writes app state in the HTTP form, and `State::from_json` reads it again beside the same checks.
+`State::newest_signed` gives the newest slip with its signature.
 `changes(app, before, limit)` reads committed entries newest first, up to 256, within the
 caller's channels. Pass the returned `next` as `before` for the older page. Release entries need
 all channels, as for `events`.
@@ -72,7 +74,7 @@ numbers. Duplicate and extra fields are errors. JSON limits are 64 KiB in, 16 Mi
 | `PUT put/<app>/file/<hash>` or `paper/<hash>` | Bytes | `{}` |
 | `POST register/<app>` | `{"turn":0,"first":"<hex>","second":"<hex>"}` | `seen` and `late` |
 | `POST release/<app>/<seen>` | Signed slip bytes. Optional header `Drip-Delivery: {"rollout":"10"}` or `{"preview":3600}` | `seen` and `late` |
-| `POST change/<app>` | `{"seen":3,"channel":"beta","command":"stop","reason":"check reports"}` | `seen` and `late` |
+| `POST change/<app>` | `{"seen":3,"channel":"beta","command":"stop","reason":"check reports"}`; add `"try":true` to answer with the state a change would leave, like `GET state/<app>`, and write nothing | `seen` and `late`, or the state with `try` |
 
 `reason` is optional. Use `create`, `stop`, `cancel`, `expire` or `advance` alone. Give `preview` its
 `seconds`, `revert` a `release`, `share` and `defaults` a `rollout` string, and `give` both `release`
