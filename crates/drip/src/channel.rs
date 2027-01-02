@@ -2,20 +2,17 @@
 //! before is what happens.
 
 use crate::cli::{self, Rollout};
+use crate::guard::{guarded, read_guard};
 use crate::json::{good, object, text};
 use crate::paint;
 use crate::release::{Kept, Result, folder_of, now, one, say};
 use crate::rollback::ask;
 use crate::server::{Book, ChangeItem, Server, StopBad};
+use crate::words::{behind_warning, has_in, moment, new_ones, room, stopped, will_in};
 use drip_engine::release::{Rule, preview_slug};
 use drip_release::{History, Keys, SignerConfig, when};
-use drip_server::words::{
-    behind_warning, guarded, has_in, moment, new_ones, room, stopped, will_in,
-};
-use drip_server::{
-    Change, DEFAULT_PREVIEW_TTL, Hours, LocalZone, Shares, State, parse_moment, read_guard,
-};
-use drip_server_core::read_preview_ttl;
+use drip_server::{DEFAULT_PREVIEW_TTL, LocalZone, parse_moment};
+use drip_server_core::{Command, Hours, Rollout as CoreRollout, Shares, State, read_preview_ttl};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -113,24 +110,21 @@ fn channel(asked: &cli::Channel) -> Result<Answer> {
                 "`--end` is only for preview channels (`preview/<slug>`), not `{name}`"
             )));
         }
-        Change::Expire(name.clone())
+        Command::Expire
     } else if asked.add {
         if preview_slug(name).is_some() {
             let ttl = match &asked.ttl {
                 Some(text) => read_preview_ttl(text).map_err(one)?,
                 None => DEFAULT_PREVIEW_TTL,
             };
-            Change::Preview {
-                channel: name.clone(),
-                ttl,
-            }
+            Command::Preview(ttl)
         } else {
             if asked.ttl.is_some() {
                 return Err(one(
                     "`--ttl` is only for preview channels (`preview/<slug>`)".into(),
                 ));
             }
-            Change::Channel(name.clone())
+            Command::Create
         }
     } else if let Some(ttl_text) = &asked.ttl {
         if preview_slug(name).is_none() {
@@ -138,19 +132,13 @@ fn channel(asked: &cli::Channel) -> Result<Answer> {
                 "`--ttl` is only for preview channels (`preview/<slug>`)".into(),
             ));
         }
-        Change::Preview {
-            channel: name.clone(),
-            ttl: read_preview_ttl(ttl_text).map_err(one)?,
-        }
+        Command::Preview(read_preview_ttl(ttl_text).map_err(one)?)
     } else if asked.stop {
-        Change::Stop(name.clone())
+        Command::Stop
     } else if asked.revert {
-        Change::Revert {
-            channel: name.clone(),
-            release: state.can_take_back(name).map_err(one)?,
-        }
+        Command::Revert(state.can_take_back(name).map_err(one)?)
     } else if asked.cancel {
-        Change::Cancel(name.clone())
+        Command::Cancel
     } else if asked.new {
         // Omitting `--for` or `--steps` keeps the existing defaults; `--for all` / `--steps any` clears them.
         let kept_rule = match fits {
@@ -161,21 +149,22 @@ fn channel(asked: &cli::Channel) -> Result<Answer> {
             Some(text) => Hours::read(text, default_offset).map_err(one)?,
             None => state.new_hours,
         };
-        Change::New {
-            channel: name.clone(),
+        Command::Defaults(CoreRollout {
             shares: shares(share)?,
             rule: kept_rule,
             hours: kept_hours,
-        }
+            at: None,
+        })
     } else if let Some(release) = &asked.release {
         let history = History::new(state.sent(state.slips.keys()));
-        Change::Give {
-            channel: name.clone(),
+        Command::Give {
             release: find(release, &history, Some(state))?,
-            shares: shares(share)?,
-            rule: rule(fits)?,
-            hours: hours(steps)?,
-            at,
+            rollout: CoreRollout {
+                shares: shares(share)?,
+                rule: rule(fits)?,
+                hours: hours(steps)?,
+                at,
+            },
         }
     } else if asked.rollout.is_given() {
         let current = state.see(name).map_err(one)?;
@@ -201,20 +190,25 @@ fn channel(asked: &cli::Channel) -> Result<Answer> {
             Some(text) => Hours::read(text, default_offset).map_err(one)?,
             None => going.hours,
         };
-        Change::Share {
-            channel: name.clone(),
+        Command::Share(CoreRollout {
             shares: kept_shares,
             rule: kept_rule,
             hours: kept_hours,
             at,
-        }
+        })
     } else {
         let channel = state.see(name).map_err(one)?;
         let rule = server.stop_bad(name)?;
         let mut out = format!("`{name}` {}\n", has_in(state, channel, Some(&zone)));
         if let Some(rule) = &rule {
-            let with = channel_with_rule(channel, rule);
-            out += &format!("  {}\n", guarded(name, &with));
+            out += &format!(
+                "  {}\n",
+                guarded(
+                    name,
+                    rule.rule.as_ref(),
+                    rule.take_back && rule.rule.is_some()
+                )
+            );
         }
         if let Some(warn) = behind_warning(state, name, channel, now_s) {
             out += &format!("  {warn}\n");
@@ -222,13 +216,12 @@ fn channel(asked: &cli::Channel) -> Result<Answer> {
         let json = channel_json(state, name, channel);
         return Ok(Answer { text: out, json });
     };
-    let mut then = state.clone();
-    then.apply(&change, now_s).map_err(one)?;
+    let then = server.try_change(book.count(), name, &change)?;
     paint::out(will_in(state, &then, name, &change, Some(&zone)).trim_end());
     if !asked.yes {
         ask("Do it?")?;
     }
-    let late = server.change(book.count(), &change)?;
+    let late = server.change(book.count(), name, &change)?;
     let command = change_command(&change);
     let json = good(&[
         ("changed", "true".into()),
@@ -247,17 +240,7 @@ pub(crate) fn online(project: &Path, kept: &Kept) -> Result<Option<(Server, Book
     online_with(project, kept, None)
 }
 
-fn channel_with_rule(channel: &drip_server::Channel, rule: &StopBad) -> drip_server::Channel {
-    let mut with = channel.clone();
-    with.guard = rule.rule;
-    with.revert_bad = rule.take_back && rule.rule.is_some();
-    with
-}
-
-fn stop_bad_rules(
-    server: &Server,
-    state: &drip_server::State,
-) -> Result<BTreeMap<String, StopBad>> {
+fn stop_bad_rules(server: &Server, state: &State) -> Result<BTreeMap<String, StopBad>> {
     let mut all = BTreeMap::new();
     let mut missing = false;
     for name in state
@@ -278,11 +261,7 @@ fn stop_bad_rules(
     Ok(all)
 }
 
-fn stop_bad_flags(
-    asked: &cli::Channel,
-    server: &Server,
-    state: &drip_server::State,
-) -> Result<Answer> {
+fn stop_bad_flags(asked: &cli::Channel, server: &Server, state: &State) -> Result<Answer> {
     let name = asked.channel.as_deref().unwrap_or("");
     state.see(name).map_err(one)?;
     let current = server.stop_bad(name)?.ok_or_else(|| {
@@ -291,36 +270,46 @@ fn stop_bad_flags(
             server.address
         ))
     })?;
-    let now_s = now();
-    let (zone, _) = LocalZone::system_or_utc();
-    let mut before = state.clone();
-    if let Some(channel) = before.channels.get_mut(name) {
-        channel.guard = current.rule;
-        channel.revert_bad = current.take_back && current.rule.is_some();
-    }
-    let (change, rule_text, take_back) = if let Some(text) = &asked.stop_bad {
+    let (rule, rule_text, take_back) = if let Some(text) = &asked.stop_bad {
         let rule = read_guard(text).map_err(one)?;
         let text = rule.map_or_else(|| "off".into(), |guard| guard.to_string());
         let take_back = rule.is_some() && current.take_back;
-        (Change::Guard(name.into(), rule), text, take_back)
+        (rule, text, take_back)
     } else {
         let on = asked.revert_bad.as_deref() == Some("on");
+        if on && current.rule.is_none() {
+            return Err(one(format!(
+                "No release of `{name}` stops by itself, so none is taken back either\n  Fix: say first when one is bad (`--stop-bad on`)"
+            )));
+        }
         let text = current
             .rule
             .map_or_else(|| "off".into(), |guard| guard.to_string());
-        (Change::RevertBad(name.into(), on), text, on)
+        (current.rule, text, on)
     };
-    let mut then = before.clone();
-    then.apply(&change, now_s).map_err(one)?;
-    paint::out(will_in(&before, &then, name, &change, Some(&zone)).trim_end());
+    let was = guarded(
+        name,
+        current.rule.as_ref(),
+        current.take_back && current.rule.is_some(),
+    );
+    let is = guarded(name, rule.as_ref(), take_back && rule.is_some());
+    let has = if take_back && rule.is_some() {
+        "Anybody can send wrong counts, so somebody could make a good release go back this way. Nothing worse than that can come of it"
+    } else {
+        "Whoever has the release keeps it until it's taken back here or with `drip rollback .. --send`"
+    };
+    let preview = format!(
+        "Now {was}\nAfter this {is}\n  It only stops what goes to a part of the phones. {has}"
+    );
+    paint::out(&preview);
     if !asked.yes {
         ask("Do it?")?;
     }
     let _ = server.stop_bad_set(name, current.seen, &rule_text, take_back, None)?;
-    let command = match &change {
-        Change::Guard(..) => "stop-bad",
-        Change::RevertBad(..) => "revert-bad",
-        _ => "change",
+    let command = if asked.stop_bad.is_some() {
+        "stop-bad"
+    } else {
+        "revert-bad"
     };
     let json = good(&[
         ("changed", "true".into()),
@@ -334,18 +323,18 @@ fn stop_bad_flags(
     })
 }
 
-fn change_command(change: &Change) -> &'static str {
-    match change {
-        Change::Channel(_) => "create",
-        Change::Give { .. } => "give",
-        Change::Share { .. } => "share",
-        Change::New { .. } => "defaults",
-        Change::Stop(_) => "stop",
-        Change::Revert { .. } => "revert",
-        Change::Cancel(_) => "cancel",
-        Change::Preview { .. } => "preview",
-        Change::Expire(_) => "expire",
-        _ => "change",
+fn change_command(command: &Command) -> &'static str {
+    match command {
+        Command::Create => "create",
+        Command::Give { .. } => "give",
+        Command::Share(_) => "share",
+        Command::Defaults(_) => "defaults",
+        Command::Stop => "stop",
+        Command::Revert(_) => "revert",
+        Command::Cancel => "cancel",
+        Command::Preview(_) => "preview",
+        Command::Expire => "expire",
+        Command::Advance => "advance",
     }
 }
 
@@ -361,7 +350,7 @@ fn numbers(values: &[u64]) -> String {
     crate::json::list(values.iter().map(u64::to_string))
 }
 
-fn waiting_json(state: &State, channel: &drip_server::Channel) -> String {
+fn waiting_json(state: &State, channel: &drip_server_core::Channel) -> String {
     match &channel.waiting {
         None => "null".into(),
         Some(w) => object(&[
@@ -378,7 +367,7 @@ fn waiting_json(state: &State, channel: &drip_server::Channel) -> String {
     }
 }
 
-fn channel_json(state: &State, name: &str, channel: &drip_server::Channel) -> String {
+fn channel_json(state: &State, name: &str, channel: &drip_server_core::Channel) -> String {
     let release = channel.newest();
     let share = channel.going.as_ref().map_or(100, |it| it.share);
     let rule = channel
@@ -527,18 +516,24 @@ fn shown(
         if let Some(warn) = behind_warning(state, name, channel, at) {
             out += &format!("    {warn}\n");
         }
-        if let Some(rule) = rules.get(name) {
-            let with = channel_with_rule(channel, rule);
-            if with.guard.is_some() {
-                out += &format!("    {}\n", guarded(name, &with));
-            }
+        if let Some(rule) = rules.get(name)
+            && rule.rule.is_some()
+        {
+            out += &format!(
+                "    {}\n",
+                guarded(
+                    name,
+                    rule.rule.as_ref(),
+                    rule.take_back && rule.rule.is_some()
+                )
+            );
         }
         let stopped: Vec<String> = stopped(channel).iter().map(u64::to_string).collect();
         if !stopped.is_empty() {
             out += &format!("    stopped: release {}\n", stopped.join(", "));
         }
     }
-    let previews: Vec<(&String, &drip_server::Channel)> = state
+    let previews: Vec<(&String, &drip_server_core::Channel)> = state
         .channels
         .iter()
         .filter(|(name, _)| preview_slug(name).is_some())
@@ -590,9 +585,9 @@ fn change_json(item: &ChangeItem) -> String {
     ])
 }
 
-fn change_words(state: &drip_server::State, item: &ChangeItem) -> String {
+fn change_words(state: &State, item: &ChangeItem) -> String {
     let named = |release: Option<u64>| match release {
-        Some(number) => drip_server::words::named(state, number),
+        Some(number) => crate::words::named(state, number),
         None => "nothing".into(),
     };
     let channel = item.channel.as_deref().unwrap_or("");

@@ -6,7 +6,7 @@ use std::fmt::{self, Write};
 
 use drip_engine::release::{Key, Name, Rule, list_path, sha256};
 use drip_engine::release::{is_slug, preview_slug};
-use drip_release::{Air, AirBack, BackTo, Known, Slip, when};
+use drip_release::{Air, AirBack, BackTo, Known, Sent, Slip, when};
 
 use crate::time::Hours;
 
@@ -808,18 +808,57 @@ impl State {
         }
     }
 
+    /// The state as the server writes it.
+    pub fn json(&self) -> crate::json::Json {
+        crate::api::state(self)
+    }
+
+    /// Reads the state JSON that [`State::json`] writes.
+    pub fn from_json(value: &crate::json::Json) -> Option<State> {
+        crate::api::read_state(value)
+    }
+
+    /// The newest release slip with its signature, as it came.
+    pub fn newest_signed(&self) -> Option<Vec<u8>> {
+        let (number, (_, slip)) = self.slips.last_key_value()?;
+        let signature = self.signatures.get(number)?;
+        let mut signed = (signature.len() as u32).to_le_bytes().to_vec();
+        signed.extend(signature);
+        signed.extend(slip.encode().as_bytes());
+        Some(signed)
+    }
+
+    /// The channel that is meant, or why there is none.
+    pub fn see(&self, name: &str) -> Result<&Channel, String> {
+        let all: Vec<&str> = self.channels.keys().map(String::as_str).collect();
+        let why = format!("There is no channel `{name}`, only {}", all.join(", "));
+        self.channels.get(name).ok_or(why)
+    }
+
+    /// The releases with these numbers, for the names with `@`.
+    pub fn sent<'a>(&self, numbers: impl IntoIterator<Item = &'a u64>) -> BTreeMap<u64, Sent> {
+        let slips = numbers.into_iter().filter_map(|it| self.slips.get(it));
+        let sent = slips.map(|(_, slip)| {
+            let sent = Sent {
+                version: slip.version.clone(),
+                back_to: slip.back_to,
+                preview: slip.preview.clone(),
+                refresh_of: slip.refresh_of,
+            };
+            (slip.number, sent)
+        });
+        sent.collect()
+    }
+
     fn channel(&mut self, name: &str) -> Result<&mut Channel, String> {
-        self.channels
-            .get_mut(name)
-            .ok_or_else(|| format!("There is no channel `{name}`"))
+        let all: Vec<&str> = self.channels.keys().map(String::as_str).collect();
+        let why = format!("There is no channel `{name}`, only {}", all.join(", "));
+        self.channels.get_mut(name).ok_or(why)
     }
 
     /// The release that can be taken back in a channel, or why none can.
     pub fn can_take_back(&self, name: &str) -> Result<u64, String> {
-        let channel = self
-            .channels
-            .get(name)
-            .ok_or_else(|| format!("There is no channel `{name}`"))?;
+        let channel = self.see(name)?;
         if preview_slug(name).is_some() {
             return Err(format!(
                 "`{name}` is a preview, and its phones go back when it ends (`--end`)"
@@ -1297,7 +1336,7 @@ impl State {
 
     /// The channels that a new release goes to. One that goes back is for each regular channel where phones may have what it undoes, or a repair
     /// would only reach those who try things first. Preview channels never receive rollbacks or regular releases.
-    pub(crate) fn lands_in(&self, slip: &Slip) -> Vec<String> {
+    pub fn lands_in(&self, slip: &Slip) -> Vec<String> {
         if let Some(slug) = &slip.preview {
             return vec![format!("preview/{slug}")];
         }
@@ -1345,7 +1384,7 @@ impl State {
     }
 
     /// Going back and refreshing always go to all phones at once, without waiting for a plan, rule, hours or moment.
-    pub(crate) fn rollout_of(&self, slip: &Slip, custom: Option<&Rollout>) -> Rollout {
+    pub fn rollout_of(&self, slip: &Slip, custom: Option<&Rollout>) -> Rollout {
         match (slip.back_to.is_some() || slip.refresh_of.is_some(), custom) {
             (true, _) => Rollout {
                 shares: Shares::all(),
@@ -1414,7 +1453,7 @@ impl State {
     }
 
     /// What takes phones back from a release, without what would lead them to one that was taken back too, in this channel or another.
-    pub(crate) fn ways_back_from(&self, release: u64) -> impl Iterator<Item = &Air> {
+    pub fn ways_back_from(&self, release: u64) -> impl Iterator<Item = &Air> {
         let all = self.ways_back.get(&release).into_iter().flatten();
         let good = all.filter(|it| !self.taken_back.contains(&it.leads_to));
         good.map(|it| &it.air)
@@ -1432,7 +1471,7 @@ impl State {
     }
 
     /// The ways back from what a preview gives each build.
-    pub(crate) fn preview_ways_back(&self, name: &str) -> BTreeMap<String, Name> {
+    pub fn preview_ways_back(&self, name: &str) -> BTreeMap<String, Name> {
         let lists = self.newest_lists(name, u64::MAX).into_iter();
         let ways = lists.filter_map(|(path, (release, _))| {
             let signed = *self.paths_back(release).get(&path)?;

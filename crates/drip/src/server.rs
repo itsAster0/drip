@@ -1,13 +1,13 @@
 //! The developer's side of the release server. `curl` asks it, as `openssl` signs and `git` fetches: a program of its own that every computer
 //! has, which knows HTTPS. `docs/server.md` says what the server does.
 
+use crate::guard::{Guard, read_guard};
 use crate::release::{Result, one};
-use drip_engine::release::{Key, Name, Rule, Verify, sha256};
+use drip_engine::release::{Key, Verify, sha256};
 use drip_release::{Keys, SignerConfig, signed_by, verify};
 use drip_server::curl::{Aside, basics, curl, is_address};
-use drip_server::{Change, Guard, Rollout, read_guard};
 use drip_server_core::Json::{self, *};
-use drip_server_core::{Part, hex, span};
+use drip_server_core::{Command, Part, Rollout, State, hex, span};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -494,8 +494,7 @@ impl Server {
         Ok(Some(text))
     }
 
-    /// Changes one switch through the `switches` part.
-    pub fn switch_change(&self, body: &str) -> Result<(), No> {
+    fn switch_post(&self, body: &str) -> Result<Vec<u8>, No> {
         self.ask_ext(
             "POST",
             &format!("switches/{}/edit", self.app),
@@ -508,8 +507,21 @@ impl Server {
                 no.why = format!("{} has no switches", self.address);
             }
             no
-        })?;
-        Ok(())
+        })
+    }
+
+    /// Changes one switch through the `switches` part.
+    pub fn switch_change(&self, body: &str) -> Result<(), No> {
+        self.switch_post(body).map(|_| ())
+    }
+
+    /// A switch change that only answers with the listing it would leave.
+    pub fn switch_try(&self, body: &str) -> Result<String, No> {
+        let bytes = self.switch_post(body)?;
+        String::from_utf8(bytes).map_err(|_| No {
+            status: Some(200),
+            why: format!("{} sent an unreadable switch list", self.address),
+        })
     }
 
     /// The stopping rule of a channel, or `None` when the server has no `stop_bad` part.
@@ -649,121 +661,69 @@ impl Server {
         self.receipt(&said)
     }
 
-    fn wire_change(change: &Change) -> Option<(String, String, BTreeMap<String, Json>, Right)> {
-        let rollout = |shares: &drip_server::Shares,
-                       rule: &Rule,
-                       hours: Option<drip_server::Hours>,
-                       at: Option<u64>| {
-            Rollout {
-                shares: shares.clone(),
-                rule: rule.clone(),
-                hours,
-                at,
-            }
-            .encode()
-        };
+    fn wire_command(command: &Command) -> (&'static str, BTreeMap<String, Json>, Right) {
+        let rollout = |rollout: &Rollout| rollout.encode();
         let mut fields = BTreeMap::new();
-        let (channel, command, right) = match change {
-            Change::Channel(name) => (
-                name.clone(),
-                "create".to_string(),
-                Right::new("create a channel", "Create"),
-            ),
-            Change::Give {
-                channel,
+        let (name, right) = match command {
+            Command::Create => ("create", Right::new("create a channel", "Create")),
+            Command::Give {
                 release,
-                shares,
-                rule,
-                hours,
-                at,
+                rollout: given,
             } => {
                 fields.insert("release".into(), Number(*release));
-                fields.insert("rollout".into(), Text(rollout(shares, rule, *hours, *at)));
-                (
-                    channel.clone(),
-                    "give".to_string(),
-                    Right::new("give a release to a channel", "Give"),
-                )
+                fields.insert("rollout".into(), Text(rollout(given)));
+                ("give", Right::new("give a release to a channel", "Give"))
             }
-            Change::Share {
-                channel,
-                shares,
-                rule,
-                hours,
-                at,
-            } => {
-                fields.insert("rollout".into(), Text(rollout(shares, rule, *hours, *at)));
-                (
-                    channel.clone(),
-                    "share".to_string(),
-                    Right::new("change a share", "Share"),
-                )
+            Command::Share(given) => {
+                fields.insert("rollout".into(), Text(rollout(given)));
+                ("share", Right::new("change a share", "Share"))
             }
-            Change::New {
-                channel,
-                shares,
-                rule,
-                hours,
-            } => {
-                fields.insert("rollout".into(), Text(rollout(shares, rule, *hours, None)));
+            Command::Defaults(given) => {
+                fields.insert("rollout".into(), Text(rollout(given)));
                 (
-                    channel.clone(),
-                    "defaults".to_string(),
+                    "defaults",
                     Right::new("change where new releases go", "Defaults"),
                 )
             }
-            Change::Stop(name) => (
-                name.clone(),
-                "stop".to_string(),
-                Right::new("stop a release", "Stop"),
-            ),
-            Change::Revert { channel, release } => {
+            Command::Stop => ("stop", Right::new("stop a release", "Stop")),
+            Command::Revert(release) => {
                 fields.insert("release".into(), Number(*release));
-                (
-                    channel.clone(),
-                    "revert".to_string(),
-                    Right::new("take back a release", "Revert"),
-                )
+                ("revert", Right::new("take back a release", "Revert"))
             }
-            Change::Cancel(name) => (
-                name.clone(),
-                "cancel".to_string(),
+            Command::Cancel => (
+                "cancel",
                 Right::new("take back a waiting release", "Cancel"),
             ),
-            Change::Preview { channel, ttl } => {
+            Command::Preview(ttl) => {
                 fields.insert("seconds".into(), Number(*ttl));
-                (
-                    channel.clone(),
-                    "preview".to_string(),
-                    Right::new("make or extend a preview", "Preview"),
-                )
+                ("preview", Right::new("make or extend a preview", "Preview"))
             }
-            Change::Expire(name) => (
-                name.clone(),
-                "expire".to_string(),
-                Right::new("end a preview", "Preview"),
-            ),
-            _ => return None,
+            Command::Expire => ("expire", Right::new("end a preview", "Preview")),
+            Command::Advance => ("advance", Right::new("advance a due plan", "Advance")),
         };
-        Some((channel, command, fields, right))
+        (name, fields, right)
     }
 
-    /// Changes something on the new server, if nobody has done so since `seen`.
-    pub fn change(&self, seen: u64, change: &Change) -> Result<String, No> {
-        let Some((channel, command, mut fields, right)) = Self::wire_change(change) else {
-            return Err(No {
-                status: None,
-                why: "This change isn't one that the new server takes".into(),
-            });
-        };
+    fn change_request(
+        &self,
+        seen: u64,
+        channel: &str,
+        command: &Command,
+        try_it: bool,
+    ) -> Result<(Vec<u8>, Right), No> {
+        let (name, mut fields, right) = Self::wire_command(command);
         fields.insert("seen".into(), Number(seen));
-        fields.insert("channel".into(), Text(channel));
-        fields.insert("command".into(), Text(command));
+        fields.insert("channel".into(), Text(channel.into()));
+        fields.insert("command".into(), Text(name.into()));
+        if try_it {
+            fields.insert("try".into(), Bool(true));
+        }
         let body = Self::json_body(Object(fields));
+        let path = format!("change/{}", self.app);
         let said = self
             .ask_v1(
                 "POST",
-                &format!("change/{}", self.app),
+                &path,
                 Some("application/json"),
                 &[],
                 Some(&body),
@@ -775,7 +735,24 @@ impl Server {
                 }
                 no
             })?;
+        Ok((said, right))
+    }
+
+    /// Changes something on the new server, if nobody has done so since `seen`.
+    pub fn change(&self, seen: u64, channel: &str, command: &Command) -> Result<String, No> {
+        let (said, _) = self.change_request(seen, channel, command, false)?;
         Ok(self.receipt(&said)?.late_text())
+    }
+
+    /// The state a change would leave, with the same checks and without writing it.
+    pub fn try_change(&self, seen: u64, channel: &str, command: &Command) -> Result<State, No> {
+        let (said, _) = self.change_request(seen, channel, command, true)?;
+        let wrong = || No {
+            status: Some(200),
+            why: format!("{} sent an unreadable state", self.address),
+        };
+        let answer = Json::response(&said).ok_or_else(wrong)?;
+        State::from_json(answer.field("state").ok_or_else(wrong)?).ok_or_else(wrong)
     }
 
     /// Which of these the new server hasn't, or has damaged.

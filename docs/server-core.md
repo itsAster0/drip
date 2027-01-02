@@ -50,6 +50,8 @@ and releases during pruning to avoid a race between checking a file's date and r
 Start with `events(app, None, limit)` and save `next` before admitting new changes. Pass that position
 to read what followed. Save the next position after processing a page. A crash may repeat an id.
 One release may move several channels. A configured share of 100 can still have a rule.
+`State::json` writes app state in the HTTP form, and `State::from_json` reads it again beside the same checks.
+`State::newest_signed` gives the newest slip with its signature.
 `changes(app, before, limit)` reads committed entries newest first, up to 256, within the
 caller's channels. Pass the returned `next` as `before` for the older page. Release entries need
 all channels, as for `events`.

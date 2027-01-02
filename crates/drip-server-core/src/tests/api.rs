@@ -245,6 +245,40 @@ fn why(reply: Reply, status: u16) -> String {
 }
 
 #[test]
+fn state_json_round_trips_through_the_same_reader() {
+    let temp = Temp::new("state-json");
+    let keep = with_releases(&temp.0, 2);
+    let original = state(&keep);
+    let json = original.json();
+    let parsed = State::from_json(&json).expect("the state reads back");
+    assert_eq!(parsed, original);
+    assert_eq!(parsed.json(), json);
+    assert!(parsed.newest_signed().is_some());
+    let mut broken = json;
+    let Json::Object(fields) = &mut broken else {
+        unreachable!()
+    };
+    let Some(Json::Object(slips)) = fields.get_mut("slips") else {
+        panic!("missing slips")
+    };
+    let Some(Json::Object(first)) = slips.values_mut().next() else {
+        panic!("missing slip")
+    };
+    let Some(Json::Text(signature)) = first.get_mut("signature") else {
+        panic!("missing signature")
+    };
+    signature.replace_range(
+        ..2,
+        if signature.starts_with("00") {
+            "ff"
+        } else {
+            "00"
+        },
+    );
+    assert!(State::from_json(&broken).is_none());
+}
+
+#[test]
 fn callers_can_correct_a_bad_request_without_seeing_credentials_or_disk_paths() {
     let temp = Temp::new("why");
     let keep = with_releases(&temp.0, 1);

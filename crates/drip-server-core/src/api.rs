@@ -1,7 +1,7 @@
 //! HTTP is a thin translation of the seven Context operations.
 use crate::{
-    Action, Batch, Channel, Command, Context, Delivery, Item, Key, Name, Part, Query, Receipt,
-    Rollout, State, Trouble, View,
+    Action, Batch, Channel, Command, Context, Delivery, Hours, Item, Key, Name, Part, Query,
+    Receipt, Rollout, Rule, State, Trouble, View,
     http::{self, Answer, Connection, Head},
     json::{
         self,
@@ -10,6 +10,7 @@ use crate::{
     server::BODY,
     state::{hex, unhex},
 };
+use drip_engine::release::sha256;
 use std::collections::BTreeMap;
 
 type Result<T> = std::result::Result<T, Problem>;
@@ -154,18 +155,18 @@ fn air(value: &drip_release::Air) -> Json {
     object! {"short_name" => text(&value.short_name), "from" => Number(value.from.into()), "to" => Number(value.to.into()), "signed" => text(value.signed)}
 }
 
-fn state(value: State) -> Json {
-    let slips = value.slips.into_iter().map(|(n, (hash, slip))| {
+pub(crate) fn state(value: &State) -> Json {
+    let slips = value.slips.iter().map(|(n, (hash, slip))| {
         (
             n.to_string(),
-            object! { "signed" => text(hash), "signature" => Text(hex(&value.signatures[&n])), "text" => Text(slip.encode()) },
+            object! { "signed" => text(hash), "signature" => Text(hex(&value.signatures[n])), "text" => Text(slip.encode()) },
         )
     });
     let lists = value
         .air
-        .into_iter()
+        .iter()
         .map(|(n, lists)| (n.to_string(), Array(lists.iter().map(air).collect())));
-    let ways = value.ways_back.into_iter().map(|(n, ways)| {
+    let ways = value.ways_back.iter().map(|(n, ways)| {
         let items = ways.iter().map(|back| {
             object! {
                 "air" => air(&back.air), "leads_to" => Number(back.leads_to),
@@ -174,17 +175,247 @@ fn state(value: State) -> Json {
         (n.to_string(), Array(items.collect()))
     });
     object! {
-        "app" => Text(value.app), "turn" => Number(value.key.turn.into()),
+        "app" => Text(value.app.clone()), "turn" => Number(value.key.turn.into()),
         "first" => Text(hex(&value.key.public)), "second" => Text(hex(&value.second)),
-        "room" => Number(value.room), "new_to" => Text(value.new_to), "new_shares" => text(value.new_shares),
-        "new_rule" => text(value.new_rule), "new_hours" => value.new_hours.map_or(Null, text),
-        "channels" => Object(value.channels.into_iter().map(|(name, c)| (name, channel(&c))).collect()),
-        "taken_back" => numbers(value.taken_back),
-        "expired_previews" => Array(value.expired_previews.into_iter().map(Text).collect()),
-        "ended" => Object(value.ended.into_iter().map(|(name, until)| (name, Number(until))).collect()),
+        "room" => Number(value.room), "new_to" => Text(value.new_to.clone()), "new_shares" => text(&value.new_shares),
+        "new_rule" => text(&value.new_rule), "new_hours" => value.new_hours.as_ref().map_or(Null, text),
+        "channels" => Object(value.channels.iter().map(|(name, c)| (name.clone(), channel(c))).collect()),
+        "taken_back" => numbers(value.taken_back.iter().copied()),
+        "expired_previews" => Array(value.expired_previews.iter().cloned().map(Text).collect()),
+        "ended" => Object(value.ended.iter().map(|(name, until)| (name.clone(), Number(*until))).collect()),
         "slips" => Object(slips.collect()),
         "air" => Object(lists.collect()),
         "ways_back" => Object(ways.collect()),
+    }
+}
+
+fn get<'a>(value: &'a Json, key: &str) -> Option<&'a Json> {
+    match value {
+        Object(fields) => fields.get(key),
+        _ => None,
+    }
+}
+
+fn get_text<'a>(value: &'a Json, key: &str) -> Option<&'a str> {
+    match get(value, key)? {
+        Text(text) => Some(text),
+        _ => None,
+    }
+}
+
+fn get_number(value: &Json, key: &str) -> Option<u64> {
+    match get(value, key)? {
+        Number(n) => Some(*n),
+        _ => None,
+    }
+}
+
+fn get_array<'a>(value: &'a Json, key: &str) -> Option<&'a [Json]> {
+    match get(value, key)? {
+        Array(items) => Some(items),
+        _ => None,
+    }
+}
+
+fn get_object<'a>(value: &'a Json, key: &str) -> Option<&'a BTreeMap<String, Json>> {
+    match get(value, key)? {
+        Object(fields) => Some(fields),
+        _ => None,
+    }
+}
+
+fn get_maybe<T>(
+    value: &Json,
+    key: &str,
+    read: impl FnOnce(&Json) -> Option<T>,
+) -> Option<Option<T>> {
+    match get(value, key)? {
+        Null => Some(None),
+        it => Some(Some(read(it)?)),
+    }
+}
+
+fn read_hours(value: &Json) -> Option<Hours> {
+    match value {
+        Text(text) => Hours::read(text, 0).ok()?,
+        _ => None,
+    }
+}
+
+fn read_air(value: &Json) -> Option<drip_release::Air> {
+    Some(drip_release::Air {
+        short_name: get_text(value, "short_name")?.into(),
+        from: get_number(value, "from")?.try_into().ok()?,
+        to: get_number(value, "to")?.try_into().ok()?,
+        signed: Name::read(get_text(value, "signed")?)?,
+    })
+}
+
+fn read_channel(value: &Json) -> Option<Channel> {
+    let going = get_maybe(value, "going", |going| {
+        Some(crate::Going {
+            release: get_number(going, "release")?,
+            share: get_number(going, "share")?.try_into().ok()?,
+            since: get_number(going, "since")?,
+            rule: Rule::read(get_text(going, "rule")?).ok()?,
+            hours: get_maybe(going, "hours", read_hours)?,
+            then: get_array(going, "then")?
+                .iter()
+                .map(|step| {
+                    Some(crate::Step {
+                        wait: get_number(step, "wait")?,
+                        share: get_number(step, "share")?.try_into().ok()?,
+                    })
+                })
+                .collect::<Option<_>>()?,
+        })
+    })?;
+    let waiting = get_maybe(value, "waiting", |waiting| {
+        Some(crate::Waiting {
+            release: get_number(waiting, "release")?,
+            at: get_number(waiting, "at")?,
+            shares: crate::Shares::read(get_text(waiting, "shares")?).ok()?,
+            rule: Rule::read(get_text(waiting, "rule")?).ok()?,
+            hours: get_maybe(waiting, "hours", read_hours)?,
+        })
+    })?;
+    Some(Channel {
+        going,
+        waiting,
+        had: get_array(value, "had")?
+            .iter()
+            .map(|it| match it {
+                Number(n) => Some(*n),
+                _ => None,
+            })
+            .collect::<Option<_>>()?,
+        stopped: get_array(value, "stopped")?
+            .iter()
+            .map(|it| match it {
+                Number(n) => Some(*n),
+                _ => None,
+            })
+            .collect::<Option<_>>()?,
+        behind_since: get_maybe(value, "behind_since", |it| match it {
+            Number(n) => Some(*n),
+            _ => None,
+        })?,
+        back_from: get_maybe(value, "back_from", |it| match it {
+            Number(n) => Some(*n),
+            _ => None,
+        })?,
+        expires_at: get_maybe(value, "expires_at", |it| match it {
+            Number(n) => Some(*n),
+            _ => None,
+        })?,
+    })
+}
+
+/// Reads the state object that [`state`] writes, checking its slips still chain.
+pub(crate) fn read_state(value: &Json) -> Option<State> {
+    let app = get_text(value, "app")?;
+    let mut state = State {
+        app: app.into(),
+        key: crate::Key {
+            turn: get_number(value, "turn")?.try_into().ok()?,
+            public: unhex(get_text(value, "first")?)?,
+        },
+        second: unhex(get_text(value, "second")?)?,
+        signatures: BTreeMap::new(),
+        slips: BTreeMap::new(),
+        air: BTreeMap::new(),
+        ways_back: BTreeMap::new(),
+        taken_back: get_array(value, "taken_back")?
+            .iter()
+            .map(|it| match it {
+                Number(n) => Some(*n),
+                _ => None,
+            })
+            .collect::<Option<_>>()?,
+        channels: get_object(value, "channels")?
+            .iter()
+            .map(|(name, c)| Some((name.clone(), read_channel(c)?)))
+            .collect::<Option<_>>()?,
+        expired_previews: get_array(value, "expired_previews")?
+            .iter()
+            .map(|it| match it {
+                Text(s) => Some(s.clone()),
+                _ => None,
+            })
+            .collect::<Option<_>>()?,
+        ended: get_object(value, "ended")?
+            .iter()
+            .map(|(name, until)| match until {
+                Number(n) => Some((name.clone(), *n)),
+                _ => None,
+            })
+            .collect::<Option<_>>()?,
+        new_to: get_text(value, "new_to")?.into(),
+        new_shares: crate::Shares::read(get_text(value, "new_shares")?).ok()?,
+        new_rule: Rule::read(get_text(value, "new_rule")?).ok()?,
+        new_hours: get_maybe(value, "new_hours", read_hours)?,
+        room: get_number(value, "room")?,
+    };
+    for (key, lists) in get_object(value, "air")? {
+        state.air.insert(
+            key.parse().ok()?,
+            lists
+                .as_array()?
+                .iter()
+                .map(read_air)
+                .collect::<Option<_>>()?,
+        );
+    }
+    for (key, ways) in get_object(value, "ways_back")? {
+        state.ways_back.insert(
+            key.parse().ok()?,
+            ways.as_array()?
+                .iter()
+                .map(|back| {
+                    Some(drip_release::AirBack {
+                        air: read_air(get(back, "air")?)?,
+                        leads_to: get_number(back, "leads_to")?,
+                    })
+                })
+                .collect::<Option<_>>()?,
+        );
+    }
+    for (key, entry) in get_object(value, "slips")? {
+        let number: u64 = key.parse().ok()?;
+        let slip = drip_release::Slip::decode(get_text(entry, "text")?.as_bytes())?;
+        if slip.app != app || slip.number != number {
+            return None;
+        }
+        let digest = Name::read(get_text(entry, "signed")?)?;
+        let signature = unhex(get_text(entry, "signature")?)?;
+        let mut signed = (signature.len() as u32).to_le_bytes().to_vec();
+        signed.extend(&signature);
+        signed.extend(get_text(entry, "text")?.as_bytes());
+        if sha256(&signed) != digest {
+            return None;
+        }
+        state.slips.insert(number, (digest, slip));
+        state.signatures.insert(number, signature);
+    }
+    let mut after = None;
+    for (digest, slip) in state.slips.values() {
+        if slip.after != after {
+            return None;
+        }
+        after = Some(*digest);
+    }
+    Some(state)
+}
+
+trait JsonArray {
+    fn as_array(&self) -> Option<&[Json]>;
+}
+impl JsonArray for Json {
+    fn as_array(&self) -> Option<&[Json]> {
+        match self {
+            Array(items) => Some(items),
+            _ => None,
+        }
     }
 }
 
@@ -197,7 +428,7 @@ fn view(value: View) -> Json {
             published,
             state: app,
         } => object! {
-            "seen" => Number(seen), "now" => Number(now), "published" => number(published), "state" => state(*app),
+            "seen" => Number(seen), "now" => Number(now), "published" => number(published), "state" => state(&app),
         },
         View::Channel {
             seen,

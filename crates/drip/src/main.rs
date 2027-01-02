@@ -11,6 +11,7 @@ mod costs;
 mod counts;
 mod diff;
 mod explain;
+mod guard;
 mod guide;
 mod image_size;
 mod json;
@@ -43,6 +44,7 @@ mod sync;
 mod targets;
 mod texts;
 mod ui;
+mod words;
 
 use app::App;
 use cli::{Command, Place};
