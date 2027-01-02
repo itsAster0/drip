@@ -105,17 +105,37 @@ impl Drop for Aside {
     }
 }
 
+/// The rest after `http://` and a loopback host, or nothing.
+fn local_host(text: &str) -> Option<&str> {
+    let rest = text.strip_prefix("http://")?;
+    ["localhost", "127.0.0.1", "[::1]"]
+        .into_iter()
+        .find_map(|host| rest.strip_prefix(host))
+}
+
+/// Whether an Origin is a bare plain HTTP origin of this computer, with any port.
+pub(crate) fn local_origin(origin: &str) -> bool {
+    let Some(tail) = local_host(origin) else {
+        return false;
+    };
+    if tail.is_empty() {
+        return true;
+    }
+    let Some(port) = tail.strip_prefix(':') else {
+        return false;
+    };
+    !port.is_empty()
+        && port.bytes().all(|byte| byte.is_ascii_digit())
+        && port.parse::<u16>().is_ok()
+}
+
 /// `https`, or this very computer for tests. Gives it without a `/` at the end.
 pub fn is_address(name: &str, text: &str) -> Result<String, String> {
     let text = text.trim_end_matches('/');
     let plain = |c: char| c.is_ascii_alphanumeric() || ".:/-_[]".contains(c);
     let host = |rest: &str| !rest.is_empty() && !rest.starts_with(['/', '-']);
     let far = text.strip_prefix("https://").is_some_and(host);
-    let near = ["http://127.0.0.1", "http://localhost", "http://[::1]"];
-    let near = near.iter().any(|it| {
-        let rest = text.strip_prefix(it);
-        rest.is_some_and(|it| it.is_empty() || it.starts_with([':', '/']))
-    });
+    let near = local_host(text).is_some_and(|tail| tail.is_empty() || tail.starts_with([':', '/']));
     if (far || near) && text.chars().all(plain) {
         return Ok(text.into());
     }

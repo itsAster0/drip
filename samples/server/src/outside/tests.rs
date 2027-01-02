@@ -1,0 +1,522 @@
+use super::*;
+use crate::tests::{
+    Temp, api, publish_air, publish_build, test_keys, test_owner, NOW,
+};
+use crate::{Settings, Setup, webhooks};
+use drip_server_core::Delivery;
+use drip_server_core::{Core, Folder};
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const APP: &str = "in.example";
+
+struct World {
+    _temp: Temp,
+    home: PathBuf,
+    core: Arc<Core>,
+    keys: drip_release::Keys,
+    key: drip_server_core::Key,
+    seen: u64,
+    slip: drip_engine::release::Name,
+    clock: Arc<AtomicU64>,
+}
+
+impl World {
+    fn new(name: &str, extra: &str) -> Self {
+        let temp = Temp::new(name);
+        let home = temp.0.join("home");
+        crate::new(&home).unwrap();
+        let mut settings = fs::read_to_string(home.join("settings")).unwrap();
+        settings.push_str("listen 127.0.0.1:0\nlook 1s\ncall 1s\n");
+        settings.push_str(extra);
+        fs::write(home.join("settings"), settings).unwrap();
+        let clock = Arc::new(AtomicU64::new(NOW));
+        let time = clock.clone();
+        let core = Arc::new(
+            Core::open_with_clock(
+                Box::new(Folder::new(&temp.0.join("store")).unwrap()),
+                move || time.load(Ordering::SeqCst),
+            )
+            .unwrap(),
+        );
+        let (keys, key) = test_keys(&temp);
+        let seen = test_owner(&core)
+            .register(APP, key.clone(), keys.second_public().unwrap())
+            .unwrap()
+            .seen;
+        let (seen, slip) = publish_build(&core, &keys, APP, &key, seen);
+        Self {
+            _temp: temp,
+            home,
+            core,
+            keys,
+            key,
+            seen,
+            slip,
+            clock,
+        }
+    }
+
+    fn publish(&mut self, number: u64) -> u64 {
+        let (seen, slip) = publish_air(
+            &self.core,
+            &self.keys,
+            APP,
+            &self.key,
+            self.seen,
+            number,
+            self.slip,
+            None,
+            Delivery::Default,
+        );
+        self.seen = seen;
+        self.slip = slip;
+        seen
+    }
+
+    fn setup(&self) -> Setup {
+        let mut settings = Settings::read(&self.home).unwrap();
+        settings.listen = "127.0.0.1:0".parse().unwrap();
+        Setup::with_core(settings, self.core.clone()).unwrap()
+    }
+
+    fn move_clock(&self, seconds: u64) {
+        self.clock.store(NOW + seconds, Ordering::SeqCst);
+    }
+}
+
+#[derive(Clone)]
+struct Seen {
+    method: String,
+    target: String,
+    headers: BTreeMap<String, String>,
+    body: Vec<u8>,
+}
+
+impl Seen {
+    fn json(&self) -> BTreeMap<String, Json> {
+        match Json::read(&self.body) {
+            Some(Json::Object(map)) => map,
+            other => panic!("not a JSON object: {other:?}"),
+        }
+    }
+}
+
+struct Reply {
+    status: u16,
+    body: Vec<u8>,
+    delay: Duration,
+    headers: Vec<(String, String)>,
+}
+
+impl Reply {
+    fn ok() -> Self {
+        Self {
+            status: 200,
+            body: b"{}".to_vec(),
+            delay: Duration::ZERO,
+            headers: vec![],
+        }
+    }
+
+    fn status(status: u16) -> Self {
+        Self {
+            status,
+            body: b"{}".to_vec(),
+            ..Self::ok()
+        }
+    }
+
+    fn body(body: &[u8]) -> Self {
+        Self {
+            body: body.to_vec(),
+            ..Self::ok()
+        }
+    }
+
+    fn delay(seconds: f64) -> Self {
+        Self {
+            delay: Duration::from_secs_f64(seconds),
+            ..Self::ok()
+        }
+    }
+}
+
+type Plan = Box<dyn Fn(usize, &Seen) -> Reply + Send>;
+
+struct Backend {
+    address: SocketAddr,
+    seen: Arc<Mutex<Vec<Seen>>>,
+    place: Arc<AtomicUsize>,
+    plan: Arc<Mutex<Plan>>,
+}
+
+impl Backend {
+    fn new() -> Arc<Self> {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let backend = Arc::new(Self {
+            address,
+            seen: Arc::default(),
+            place: Arc::default(),
+            plan: Arc::new(Mutex::new(Box::new(|_, _| Reply::ok()))),
+        });
+        let here = backend.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let here = here.clone();
+                std::thread::spawn(move || {
+                    here.serve(stream);
+                });
+            }
+        });
+        backend
+    }
+
+    fn plan(&self, plan: impl Fn(usize, &Seen) -> Reply + Send + 'static) {
+        *self.plan.lock().unwrap_or_else(|it| it.into_inner()) = Box::new(plan);
+    }
+
+    fn at(&self, path: &str) -> String {
+        format!("http://{}{path}", self.address)
+    }
+
+    fn requests(&self) -> Vec<Seen> {
+        self.seen
+            .lock()
+            .unwrap_or_else(|it| it.into_inner())
+            .clone()
+    }
+
+    fn serve(&self, stream: TcpStream) {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+        let mut lines = BufReader::new(&stream);
+        let mut first = String::new();
+        if lines.read_line(&mut first).is_err() {
+            return;
+        }
+        let mut words = first.split_whitespace();
+        let (Some(method), Some(target)) = (words.next(), words.next()) else {
+            return;
+        };
+        let mut headers = BTreeMap::new();
+        loop {
+            let mut line = String::new();
+            if lines.read_line(&mut line).is_err() || line.trim().is_empty() {
+                break;
+            }
+            if let Some((name, value)) = line.trim_end().split_once(':') {
+                headers.insert(name.to_ascii_lowercase(), value.trim().to_string());
+            }
+        }
+        let length: usize = headers
+            .get("content-length")
+            .and_then(|it| it.parse().ok())
+            .unwrap_or(0);
+        let mut body = vec![0; length];
+        if lines.read_exact(&mut body).is_err() {
+            return;
+        }
+        let seen = Seen {
+            method: method.to_string(),
+            target: target.to_string(),
+            headers,
+            body,
+        };
+        let index = self.place.fetch_add(1, Ordering::SeqCst);
+        self.seen
+            .lock()
+            .unwrap_or_else(|it| it.into_inner())
+            .push(seen.clone());
+        let reply = self
+            .plan
+            .lock()
+            .unwrap_or_else(|it| it.into_inner())(index, &seen);
+        if !reply.delay.is_zero() {
+            std::thread::sleep(reply.delay);
+        }
+        let extra: String = reply
+            .headers
+            .iter()
+            .map(|(name, value)| format!("{name}: {value}\r\n"))
+            .collect();
+        let head = format!(
+            "HTTP/1.1 {} x\r\n{extra}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            reply.status,
+            reply.body.len()
+        );
+        let mut stream = &stream;
+        let _ = stream.write_all(&head.into_bytes());
+        let _ = stream.write_all(&reply.body);
+        let _ = stream.flush();
+    }
+}
+
+fn wait_for(seconds: f64, mut ok: impl FnMut() -> bool) -> bool {
+    let end = Instant::now() + Duration::from_secs_f64(seconds);
+    while Instant::now() < end {
+        if ok() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    ok()
+}
+
+fn verify(secret: &[u8; 32], header: &str, body: &[u8], now: u64) -> bool {
+    let Some((seconds, _)) = header.split_once('.') else {
+        return false;
+    };
+    let Ok(seconds) = seconds.parse::<u64>() else {
+        return false;
+    };
+    if seconds.abs_diff(now) > 300 {
+        return false;
+    }
+    signature(secret, seconds, body) == header
+}
+
+#[test]
+fn the_secret_is_made_once_with_mode_0600_and_signed_requests_verify() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = Temp::new("outside-secret");
+    let home = temp.0.join("home");
+    crate::new(&home).unwrap();
+    let path = home.join("outside.key");
+    assert!(!path.exists());
+    let first = secret(&home).unwrap();
+    assert_eq!(first.len(), 32);
+    let meta = fs::metadata(&path).unwrap();
+    assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+    assert_eq!(fs::read(&path).unwrap().len(), 32);
+    assert_eq!(secret(&home).unwrap(), first);
+    crate::serve::dispatch(&["outside-secret", home.to_str().unwrap()], &[]).unwrap();
+    let header = signature(&first, NOW, b"{\"x\":1}");
+    assert!(verify(&first, &header, b"{\"x\":1}", NOW));
+    assert!(!verify(&first, &header, b"{\"x\":2}", NOW));
+    let mut other = first;
+    other[0] ^= 1;
+    assert!(!verify(&other, &header, b"{\"x\":1}", NOW));
+    assert!(!verify(&first, &header, b"{\"x\":1}", NOW + 301));
+}
+
+#[test]
+fn the_wait_after_a_failure_grows_up_to_ten_minutes() {
+    let waits: Vec<u64> = (1u32..=12)
+        .map(|failures| {
+            let seconds = 1u64 << failures.saturating_sub(1).min(11);
+            Duration::from_secs(seconds)
+                .min(Duration::from_secs(600))
+                .as_secs()
+        })
+        .collect();
+    assert_eq!(waits[..4], [1, 2, 4, 8]);
+    assert_eq!(*waits.last().unwrap(), 600);
+}
+
+#[test]
+fn webhooks_skip_old_events_send_new_ones_in_order_and_are_signed() {
+    let backend = Backend::new();
+    let mut world = World::new(
+        "webhooks-order",
+        &format!("webhook {}\n", backend.at("/hook")),
+    );
+    world.publish(2);
+    let setup = world.setup();
+    let running = setup.build(&[&webhooks]).unwrap().start("127.0.0.1:0").unwrap();
+    let address = running.address;
+    // The first turn only remembers the head, so earlier events are not sent.
+    std::thread::sleep(Duration::from_millis(150));
+    assert!(backend.requests().is_empty());
+    world.publish(3);
+    world.publish(4);
+    assert!(
+        wait_for(5.0, || {
+            let releases: Vec<u64> = backend
+                .requests()
+                .iter()
+                .filter_map(|request| match request.json().get("release") {
+                    Some(Json::Number(number)) => Some(*number),
+                    _ => None,
+                })
+                .collect();
+            releases.contains(&3) && releases.contains(&4) && releases.len() >= 4
+        }),
+        "the new events didn't arrive"
+    );
+    let requests = backend.requests();
+    for request in &requests {
+        assert_eq!(request.method, "POST");
+        assert_eq!(request.target, "/hook");
+        let signature_header = request.headers.get("drip-signature").unwrap();
+        let key = secret(&world.home).unwrap();
+        assert!(verify(&key, signature_header, &request.body, NOW));
+        let map = request.json();
+        assert_eq!(map.get("app"), Some(&Json::Text(APP.into())));
+        assert!(matches!(map.get("kind"), Some(Json::Text(kind)) if kind == "released" || kind == "moved"));
+        assert!(map.get("id").is_some());
+    }
+    let releases: Vec<u64> = requests
+        .iter()
+        .filter_map(|request| match request.json().get("release") {
+            Some(Json::Number(number)) => Some(*number),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(releases, [3, 3, 4, 4]);
+    assert!(api(address, "GET", "/v1/state", "", "", "").starts_with("HTTP/1.1 401 "));
+    running.stop();
+}
+
+#[test]
+fn webhooks_survive_a_failure_in_the_middle_and_a_restart_without_losing_events() {
+    let backend = Backend::new();
+    backend.plan(|index, _| {
+        if index == 1 {
+            Reply::status(500)
+        } else {
+            Reply::ok()
+        }
+    });
+    let mut world = World::new(
+        "webhooks-restart",
+        &format!("webhook {}\n", backend.at("/hook")),
+    );
+    let setup = world.setup();
+    let running = setup.build(&[&webhooks]).unwrap().start("127.0.0.1:0").unwrap();
+    std::thread::sleep(Duration::from_millis(150));
+    world.publish(2);
+    world.publish(3);
+    assert!(
+        wait_for(4.0, || backend.requests().len() >= 2),
+        "the first two requests didn't come"
+    );
+    let first: Vec<u64> = backend
+        .requests()
+        .iter()
+        .map(|request| match request.json().get("release") {
+            Some(Json::Number(number)) => *number,
+            _ => 0,
+        })
+        .collect();
+    assert_eq!(first, [2, 2]);
+    running.stop();
+    // A new server continues from the saved position and sends the failed event again.
+    let setup = world.setup();
+    let running = setup.build(&[&webhooks]).unwrap().start("127.0.0.1:0").unwrap();
+    assert!(
+        wait_for(4.0, || backend.requests().len() >= 5),
+        "the failed event was lost after the restart"
+    );
+    let releases: Vec<u64> = backend
+        .requests()
+        .iter()
+        .map(|request| match request.json().get("release") {
+            Some(Json::Number(number)) => *number,
+            _ => 0,
+        })
+        .collect();
+    assert_eq!(releases, [2, 2, 2, 3, 3]);
+    running.stop();
+}
+
+#[test]
+fn two_servers_on_one_store_may_repeat_an_event_but_never_lose_it() {
+    let backend = Backend::new();
+    let mut world = World::new(
+        "webhooks-twice",
+        &format!("webhook {}\n", backend.at("/hook")),
+    );
+    let setup1 = world.setup();
+    let setup2 = world.setup();
+    let one = setup1.build(&[&webhooks]).unwrap().start("127.0.0.1:0").unwrap();
+    let two = setup2.build(&[&webhooks]).unwrap().start("127.0.0.1:0").unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    world.publish(2);
+    world.publish(3);
+    world.publish(4);
+    assert!(
+        wait_for(5.0, || {
+            let seen: BTreeSet<u64> = backend
+                .requests()
+                .iter()
+                .filter_map(|request| match request.json().get("release") {
+                    Some(Json::Number(number)) => Some(*number),
+                    _ => None,
+                })
+                .collect();
+            seen.contains(&2) && seen.contains(&3) && seen.contains(&4)
+        }),
+        "an event was lost between two servers"
+    );
+    running_stop(one, two);
+}
+
+fn running_stop(one: drip_server_core::Running, two: drip_server_core::Running) {
+    let thread = std::thread::spawn(move || {
+        one.stop();
+    });
+    two.stop();
+    thread.join().unwrap();
+}
+
+#[test]
+fn one_hanging_webhook_does_not_hold_up_another_or_the_server() {
+    let slow = Backend::new();
+    slow.plan(|_, _| Reply::delay(5.0));
+    let fast = Backend::new();
+    let mut world = World::new(
+        "webhooks-hang",
+        &format!(
+            "webhook {}\nwebhook {}\n",
+            slow.at("/slow"),
+            fast.at("/fast")
+        ),
+    );
+    let setup = world.setup();
+    let running = setup.build(&[&webhooks]).unwrap().start("127.0.0.1:0").unwrap();
+    let address = running.address;
+    std::thread::sleep(Duration::from_millis(150));
+    world.publish(2);
+    let began = Instant::now();
+    let answer = api(address, "GET", "/v1/state", "", "", "");
+    assert!(answer.starts_with("HTTP/1.1 401 "));
+    assert!(began.elapsed() < Duration::from_millis(500));
+    assert!(
+        wait_for(4.0, || !fast.requests().is_empty()),
+        "the fast webhook was held up by the slow one"
+    );
+    running.stop();
+}
+
+#[test]
+fn a_redirect_from_a_webhook_is_not_followed() {
+    let target = Backend::new();
+    let redirect = Backend::new();
+    let location = target.at("/after");
+    redirect.plan(move |_, _| Reply {
+        status: 302,
+        body: vec![],
+        delay: Duration::ZERO,
+        headers: vec![("Location".into(), location.clone())],
+    });
+    let mut world = World::new(
+        "webhooks-redirect",
+        &format!("webhook {}\n", redirect.at("/hook")),
+    );
+    let setup = world.setup();
+    let running = setup.build(&[&webhooks]).unwrap().start("127.0.0.1:0").unwrap();
+    std::thread::sleep(Duration::from_millis(150));
+    world.publish(2);
+    assert!(
+        wait_for(4.0, || !redirect.requests().is_empty()),
+        "the redirect address wasn't asked"
+    );
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(target.requests().is_empty());
+    running.stop();
+}

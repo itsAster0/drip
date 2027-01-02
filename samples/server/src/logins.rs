@@ -63,7 +63,7 @@ const WORDS: [(Action, &str); 16] = [
     (Action::Advance, "advance"),
 ];
 
-fn action_from_word(word: &str) -> Option<Vec<Action>> {
+pub(crate) fn action_from_word(word: &str) -> Option<Vec<Action>> {
     match word {
         "all" => return Some(ALL.to_vec()),
         "change" => return Some(CHANGE.to_vec()),
@@ -478,7 +478,7 @@ fn same_bytes(a: &[u8], b: &[u8]) -> bool {
 /// Adds the login routes to a server.
 pub fn logins(builder: Builder, setup: &Setup) -> Result<Builder, String> {
     let all = Logins::open(&setup.settings.home)?;
-    Ok(builder.auth(move |token| Ok(all.actor(token))))
+    Ok(setup.join_own_auth(builder, move |token| all.actor(token)))
 }
 
 pub(crate) fn make_login(home: &Path, name: &str, args: &[&str]) -> Result<String, String> {

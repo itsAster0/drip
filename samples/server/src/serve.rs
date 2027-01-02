@@ -14,6 +14,7 @@ drip-server-sample new <folder>             Makes the folder of a server, with a
 drip-server-sample login <folder> <name> [--app a] [--channel c] [--may state,share,stop]
                                             Makes a login and shows it once
 drip-server-sample logout <folder> <name>   Takes a login away
+drip-server-sample outside-secret <folder>  Shows the secret shared with the backend beside the server
 drip-server-sample check <folder>           Reads everything, says what is damaged and how much room it takes, and changes nothing
 drip-server-sample prune <folder>           Removes old unreferenced modules (--keep 10 --older-than 30d --try --yes)
 drip-server-sample run <folder>             Runs until it's stopped. It speaks HTTP, so something that does HTTPS belongs in front";
@@ -42,6 +43,7 @@ pub(crate) fn dispatch(args: &[&str], parts: &[Part<'_>]) -> Result<(), String> 
             crate::logins::command_login(Path::new(home), name, rest)
         }
         ["logout", home, name] => crate::logins::command_logout(Path::new(home), name),
+        ["outside-secret", home] => crate::outside::command_secret(Path::new(home)),
         ["check", home] => crate::check::check(Path::new(home)),
         ["prune", home, rest @ ..] => run_prune(Path::new(home), rest),
         ["run", home] => run(Path::new(home), parts),

@@ -38,6 +38,12 @@ pub struct Settings {
     pub calls: usize,
     /// How often it looks for steps of plans.
     pub look: Duration,
+    /// Backends that hear each new event.
+    pub webhooks: Vec<String>,
+    /// A backend that says who a login token is, besides the server's own logins.
+    pub logins_at: Option<String>,
+    /// A backend that says which channels a phone may have.
+    pub looks_at: Option<String>,
 }
 
 impl Settings {
@@ -51,6 +57,9 @@ impl Settings {
             call: Duration::from_secs(20),
             calls: 16,
             look: Duration::from_secs(60),
+            webhooks: vec![],
+            logins_at: None,
+            looks_at: None,
         }
     }
 
@@ -109,6 +118,9 @@ impl Settings {
             "call" => self.call = time(300)?,
             "calls" => self.calls = count(100)?,
             "look" => self.look = time(3600)?,
+            "webhook" => self.webhooks.push(is_address("webhook", value)?),
+            "logins_at" => self.logins_at = Some(is_address("logins_at", value)?),
+            "looks_at" => self.looks_at = Some(is_address("looks_at", value)?),
             _ => return Err("Unknown or invalid setting".into()),
         }
         Ok(())

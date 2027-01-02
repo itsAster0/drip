@@ -16,6 +16,7 @@ mod counts;
 mod curl;
 mod dashboard;
 mod logins;
+mod outside;
 mod own;
 mod plans;
 mod previews;
@@ -28,6 +29,7 @@ mod switches;
 #[cfg(test)]
 mod tests;
 mod time;
+mod webhooks;
 
 pub use counts::{Message, counts, counts_with};
 pub use dashboard::dashboard;
@@ -39,6 +41,7 @@ pub use serve::serve;
 pub use settings::{Settings, new};
 pub use stop_bad::stop_bad;
 pub use switches::switches;
+pub use webhooks::webhooks;
 
 use drip_server_core::{Action, Actor, Builder, Core, Store};
 use std::collections::BTreeSet;
@@ -62,6 +65,16 @@ pub struct Setup {
     core: Arc<Core>,
     counts: Arc<Mutex<Option<Weak<counts::Counts>>>>,
     present: Arc<Mutex<BTreeSet<String>>>,
+    auth: Arc<Mutex<Arc<Mutex<AuthSlots>>>>,
+}
+
+type AuthCheck = Arc<dyn Fn(&str) -> Option<Actor> + Send + Sync>;
+
+#[derive(Default)]
+struct AuthSlots {
+    own: Option<AuthCheck>,
+    outside: Option<AuthCheck>,
+    installed: bool,
 }
 
 impl Setup {
@@ -79,6 +92,7 @@ impl Setup {
             core,
             counts: Arc::new(Mutex::new(None)),
             present: Arc::new(Mutex::new(BTreeSet::new())),
+            auth: Arc::new(Mutex::new(Arc::new(Mutex::new(AuthSlots::default())))),
         })
     }
 
@@ -112,12 +126,78 @@ impl Setup {
         Actor::new(name, &["*"], &["*"], actions)
     }
 
+    /// Joins a server login check into the one auth hook, before the outside check.
+    pub(crate) fn join_own_auth(
+        &self,
+        builder: Builder,
+        check: impl Fn(&str) -> Option<Actor> + Send + Sync + 'static,
+    ) -> Builder {
+        self.join_auth(builder, true, Arc::new(check))
+    }
+
+    /// Joins the outside login check into the one auth hook, after the own check.
+    pub(crate) fn join_outside_auth(
+        &self,
+        builder: Builder,
+        check: impl Fn(&str) -> Option<Actor> + Send + Sync + 'static,
+    ) -> Builder {
+        self.join_auth(builder, false, Arc::new(check))
+    }
+
+    fn join_auth(&self, builder: Builder, own: bool, check: AuthCheck) -> Builder {
+        let slots = self
+            .auth
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        let installed = {
+            let mut slots = slots.lock().unwrap_or_else(|error| error.into_inner());
+            if own {
+                slots.own = Some(check);
+            } else {
+                slots.outside = Some(check);
+            }
+            check_installed(&mut slots)
+        };
+        if installed {
+            return builder;
+        }
+        builder.auth(move |token| {
+            let (own, outside) = {
+                let slots = slots.lock().unwrap_or_else(|error| error.into_inner());
+                (slots.own.clone(), slots.outside.clone())
+            };
+            if let Some(own) = own
+                && let Some(actor) = own(token)
+            {
+                return Ok(Some(actor));
+            }
+            if let Some(outside) = outside
+                && let Some(actor) = outside(token)
+            {
+                return Ok(Some(actor));
+            }
+            Ok(None)
+        })
+    }
+
     /// Installs the selected parts in order.
     pub fn build(&self, parts: &[Part<'_>]) -> Result<Builder, String> {
+        let fresh = Arc::new(Mutex::new(AuthSlots::default()));
+        *self
+            .auth
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = fresh;
         parts
             .iter()
             .try_fold(Builder::new(self.core.clone()), |builder, part| {
                 part(builder, self)
             })
     }
+}
+
+fn check_installed(slots: &mut AuthSlots) -> bool {
+    let already = slots.installed;
+    slots.installed = true;
+    already
 }
