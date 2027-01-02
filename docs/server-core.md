@@ -5,7 +5,7 @@ Open a trusted `Store` with `Core::open`. It tests exclusive creation, checks th
 Keep `apps/` private. Only public keys come here. OpenSSL checks keys and signatures. Gzip and small
 patches save downloads. See the [Rust example](../crates/drip-server-core/src/lib.rs).
 
-## Seven operations
+## Operations
 
 Each app has its own revision, `seen`. A slip number and a revision are different. For a write, the first
 exclusive create of the next log file wins. If the answer is lost, read state before deciding again.
@@ -21,6 +21,7 @@ slip is already there, a retry at an old revision says which release landed. It 
 | `register` | Binds two public keys | Invalid or different keys | Entry 1 decides | Yes for the same keys |
 | `release` | Checks the slip and commits its first share or preview | Old revision, wrong signer, predecessor, parts or types | Uploaded parts may remain | Same slip lands once |
 | `change` | Acts on a channel at `seen` | Old revision, early step, missing way back | One entry or none | Same revision loses the second time |
+| `after` | Shows the state `change` would leave, with the same checks and `seen`, writing nothing | What `change` refuses | Nothing written | Yes |
 
 ## Rights
 

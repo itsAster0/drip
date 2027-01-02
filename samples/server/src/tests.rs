@@ -9,7 +9,7 @@ use std::{
     sync::{Arc, Mutex, atomic::Ordering},
 };
 
-const NOW: u64 = 1_800_000_000;
+pub(crate) const NOW: u64 = 1_800_000_000;
 
 /// A folder that counts the reads and listings of its files.
 struct Counting {
@@ -46,9 +46,9 @@ impl Store for Counting {
     }
 }
 
-struct Temp(PathBuf);
+pub(crate) struct Temp(pub(crate) PathBuf);
 impl Temp {
-    fn new(name: &str) -> Self {
+    pub(crate) fn new(name: &str) -> Self {
         let home = std::env::temp_dir().join(format!("sample-{name}-{}", random().unwrap()));
         std::fs::create_dir(&home).unwrap();
         Self(home)
@@ -851,7 +851,7 @@ fn the_report_shows_release_channel_and_day_but_only_what_the_login_may_see() {
     running.stop();
 }
 
-fn counts_body(app: &str, day: &str, msg: u64, id: &str, source: &str) -> String {
+pub(crate) fn counts_body(app: &str, day: &str, msg: u64, id: &str, source: &str) -> String {
     format!(
         "drip counts 1\nmsg {msg:016x}\napp {app}\nbuild 1f0c2a9b4e8d7c6a\nrelease 1\nchannel main\nday {day}\nid {id}\nid_source {source}\nstarts 2\nbad 1\nbug_starts 1\ncrashes 0\ncut 1\nmem_warn 1\nmem_peak 32 1\nbug 1 Range 3:7 0:2\n"
     )
@@ -1740,12 +1740,12 @@ const TEST_ACTIONS: [drip_server_core::Action; 16] = [
     drip_server_core::Action::Advance,
 ];
 
-fn test_owner(core: &Core) -> drip_server_core::Context<'_> {
+pub(crate) fn test_owner(core: &Core) -> drip_server_core::Context<'_> {
     core.context("owner", &["*"], &["*"], &TEST_ACTIONS)
         .unwrap()
 }
 
-fn test_keys(temp: &Temp) -> (drip_release::Keys, drip_server_core::Key) {
+pub(crate) fn test_keys(temp: &Temp) -> (drip_release::Keys, drip_server_core::Key) {
     let keys = drip_release::Keys::new(&temp.0.join("keys"));
     keys.make_unprotected().unwrap();
     let key = drip_server_core::Key {
@@ -1755,14 +1755,14 @@ fn test_keys(temp: &Temp) -> (drip_release::Keys, drip_server_core::Key) {
     (keys, key)
 }
 
-fn test_module(number: u64) -> Vec<u8> {
+pub(crate) fn test_module(number: u64) -> Vec<u8> {
     drip_code::encode(&drip_code::Module {
         ints: vec![number as i64],
         ..Default::default()
     })
 }
 
-fn test_list(
+pub(crate) fn test_list(
     app: &str,
     key: &drip_server_core::Key,
     number: u64,
@@ -1787,7 +1787,7 @@ fn test_list(
 }
 
 /// Releases the first build in the store and returns (seen, signed slip digest).
-fn publish_build(
+pub(crate) fn publish_build(
     core: &Arc<Core>,
     keys: &drip_release::Keys,
     app: &str,
@@ -1835,7 +1835,7 @@ fn publish_build(
 
 /// Sends an over-the-air release after `after`, with an optional preview and delivery.
 #[allow(clippy::too_many_arguments)]
-fn publish_air(
+pub(crate) fn publish_air(
     core: &Arc<Core>,
     keys: &drip_release::Keys,
     app: &str,
@@ -1954,7 +1954,7 @@ fn test_channel(core: &Core, app: &str, channel: &str) -> drip_server_core::Chan
     }
 }
 
-fn test_seen(core: &Core, app: &str) -> u64 {
+pub(crate) fn test_seen(core: &Core, app: &str) -> u64 {
     let owner = test_owner(core);
     match owner.state(drip_server_core::Query::App(app)).unwrap() {
         drip_server_core::View::App { seen, .. } => seen,
@@ -2129,7 +2129,7 @@ fn plan_steps_wait_for_the_hours_of_the_plan() {
     assert_eq!(test_channel(&core, app, "main").at(), 2);
 }
 
-fn api(
+pub(crate) fn api(
     address: std::net::SocketAddr,
     method: &str,
     path: &str,

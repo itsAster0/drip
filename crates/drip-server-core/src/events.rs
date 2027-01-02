@@ -192,20 +192,83 @@ impl Context<'_> {
         let mut state: Option<crate::State> = None;
         let mut all = Vec::with_capacity(book.count() as usize);
         for entry in book.entries() {
-            let mut after = match &state {
-                None => match &entry.change {
-                    Change::App { app, key, second } => Some(crate::State::new(app, key, second)),
-                    _ => None,
-                },
-                Some(it) => {
-                    let mut next = it.clone();
-                    next.apply(&entry.change, entry.at)
-                        .map_err(Trouble::Damaged)?;
-                    Some(next)
-                }
+            let change = &entry.change;
+            let before_waiting = match change {
+                Change::Cancel(name) | Change::Begin(name) => state
+                    .as_ref()
+                    .and_then(|it| it.channels.get(name))
+                    .and_then(|it| it.waiting.as_ref())
+                    .map(|it| it.release),
+                _ => None,
             };
-            let (kind, channel, release) =
-                change_kind(&entry.change, state.as_ref(), after.as_ref());
+            let before_newest = match change {
+                Change::Share { channel, .. } | Change::Stop(channel) | Change::Step(channel) => {
+                    state
+                        .as_ref()
+                        .and_then(|it| it.channels.get(channel))
+                        .and_then(|it| some(it.newest()))
+                }
+                _ => None,
+            };
+            match change {
+                Change::App { app, key, second } if state.is_none() => {
+                    state = Some(crate::State::new(app, key, second));
+                }
+                _ => {
+                    if let Some(current) = state.as_mut() {
+                        current.apply(change, entry.at).map_err(Trouble::Damaged)?;
+                    }
+                }
+            }
+            let after = state.as_ref();
+            let channel = |name: &str| Some(name.to_string());
+            let (kind, channel, release) = match change {
+                Change::App { .. } => (ChangeKind::Added, None, None),
+                Change::Release(_) => (
+                    ChangeKind::Released,
+                    None,
+                    after.and_then(|it| it.slips.keys().next_back().copied()),
+                ),
+                Change::Channel(name) => (ChangeKind::Created, channel(name), None),
+                Change::Give {
+                    channel: name,
+                    release,
+                    ..
+                } => (ChangeKind::Gave, channel(name), Some(*release)),
+                Change::Share { channel: name, .. } => {
+                    (ChangeKind::Shared, channel(name), before_newest)
+                }
+                Change::Stop(name) => (ChangeKind::Stopped, channel(name), before_newest),
+                Change::Revert {
+                    channel: name,
+                    release,
+                } => (ChangeKind::Reverted, channel(name), Some(*release)),
+                Change::Cancel(name) => (ChangeKind::Cancelled, channel(name), before_waiting),
+                Change::Begin(name) => (
+                    ChangeKind::Began,
+                    channel(name),
+                    before_waiting.or_else(|| {
+                        after
+                            .and_then(|it| it.channels.get(name))
+                            .and_then(|it| some(it.newest()))
+                    }),
+                ),
+                Change::Step(name) => (
+                    ChangeKind::Stepped,
+                    channel(name),
+                    before_newest.or_else(|| {
+                        after
+                            .and_then(|it| it.channels.get(name))
+                            .and_then(|it| some(it.newest()))
+                    }),
+                ),
+                Change::New { channel: name, .. } => (ChangeKind::Defaults, channel(name), None),
+                Change::Preview { channel: name, .. } => {
+                    (ChangeKind::Previewed, channel(name), None)
+                }
+                Change::Expire(name) => (ChangeKind::Expired, channel(name), None),
+                Change::Forget(name) => (ChangeKind::Forgot, channel(name), None),
+            };
             all.push(ChangeEntry {
                 number: entry.number,
                 at: entry.at,
@@ -215,7 +278,6 @@ impl Context<'_> {
                 release,
                 kind,
             });
-            state = after.take();
         }
         let mut items = Vec::new();
         let mut next = None;
@@ -244,73 +306,6 @@ impl Context<'_> {
 
 fn some(number: u64) -> Option<u64> {
     (number != 0).then_some(number)
-}
-
-fn change_kind(
-    change: &Change,
-    before: Option<&crate::State>,
-    after: Option<&crate::State>,
-) -> (ChangeKind, Option<String>, Option<u64>) {
-    let channel = |name: &str| Some(name.to_string());
-    let newest = |name: &str| {
-        before
-            .and_then(|it| it.channels.get(name))
-            .and_then(|it| some(it.newest()))
-    };
-    match change {
-        Change::App { .. } => (ChangeKind::Added, None, None),
-        Change::Release(_) => (
-            ChangeKind::Released,
-            None,
-            after.and_then(|it| it.slips.keys().next_back().copied()),
-        ),
-        Change::Channel(name) => (ChangeKind::Created, channel(name), None),
-        Change::Give {
-            channel: name,
-            release,
-            ..
-        } => (ChangeKind::Gave, channel(name), Some(*release)),
-        Change::Share { channel: name, .. } => (ChangeKind::Shared, channel(name), newest(name)),
-        Change::Stop(name) => (ChangeKind::Stopped, channel(name), newest(name)),
-        Change::Revert {
-            channel: name,
-            release,
-        } => (ChangeKind::Reverted, channel(name), Some(*release)),
-        Change::Cancel(name) => (
-            ChangeKind::Cancelled,
-            channel(name),
-            before
-                .and_then(|it| it.channels.get(name))
-                .and_then(|it| it.waiting.as_ref())
-                .map(|it| it.release),
-        ),
-        Change::Begin(name) => (
-            ChangeKind::Began,
-            channel(name),
-            before
-                .and_then(|it| it.channels.get(name))
-                .and_then(|it| it.waiting.as_ref())
-                .map(|it| it.release)
-                .or_else(|| {
-                    after
-                        .and_then(|it| it.channels.get(name))
-                        .and_then(|it| some(it.newest()))
-                }),
-        ),
-        Change::Step(name) => (
-            ChangeKind::Stepped,
-            channel(name),
-            newest(name).or_else(|| {
-                after
-                    .and_then(|it| it.channels.get(name))
-                    .and_then(|it| some(it.newest()))
-            }),
-        ),
-        Change::New { channel: name, .. } => (ChangeKind::Defaults, channel(name), None),
-        Change::Preview { channel: name, .. } => (ChangeKind::Previewed, channel(name), None),
-        Change::Expire(name) => (ChangeKind::Expired, channel(name), None),
-        Change::Forget(name) => (ChangeKind::Forgot, channel(name), None),
-    }
 }
 
 fn effects(

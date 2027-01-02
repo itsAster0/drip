@@ -441,11 +441,16 @@ impl Logins {
             return None;
         }
         let hash = sha256(secret.as_bytes());
+        self.actor_by_hash(name, &hash)
+    }
+
+    /// The actor of a login with this name and login secret hash, or nobody.
+    pub(crate) fn actor_by_hash(&self, name: &str, hash: &Name) -> Option<Actor> {
         self.reload();
         let cache = self.cache.lock().unwrap_or_else(|it| it.into_inner());
         let mut found = None;
         for entry in cache.entries.iter().chain(self.env.iter()) {
-            let hash_ok = same(&entry.hash, &hash);
+            let hash_ok = same(&entry.hash, hash);
             let name_ok = same_bytes(entry.name.as_bytes(), name.as_bytes());
             if hash_ok && name_ok {
                 found = Some(entry.actor());

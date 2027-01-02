@@ -1,9 +1,10 @@
 //! The overrides of one app, their stored text and the bytes phones read.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use drip_code::exports::Constant;
+use drip_code::exports::{Constant, Export};
 use drip_engine::release::encode_next;
+use drip_release::when;
 use drip_server_core::{Hours, Rollout, Rule, Shares};
 
 use super::Declarations;
@@ -178,6 +179,117 @@ fn check_start(at: u64, now: u64) -> Result<(), String> {
         return Err("`--at` can be at most 90 days ahead".into());
     }
     Ok(())
+}
+
+/// Every switch a release declares or an override names.
+pub(crate) fn names(declarations: &Declarations, switches: &Switches) -> BTreeSet<String> {
+    declarations
+        .names()
+        .into_iter()
+        .map(String::from)
+        .chain(switches.values.keys().cloned())
+        .collect()
+}
+
+/// The releases for which `what` says the same, newest first. One that says nothing ends a group.
+fn groups<T: PartialEq>(
+    declarations: &Declarations,
+    name: &str,
+    what: impl Fn(&[Export]) -> Option<T>,
+) -> Vec<(String, T)> {
+    let mut groups: Vec<(u64, u64, T)> = vec![];
+    let mut open = false;
+    for (&number, fields) in declarations.releases.iter().rev() {
+        let said = fields.get(name).map(Vec::as_slice).and_then(&what);
+        let before = open;
+        open = said.is_some();
+        match (said, groups.last_mut()) {
+            (Some(said), Some((first, _, last))) if before && *last == said => *first = number,
+            (Some(said), _) => groups.push((number, number, said)),
+            (None, _) => {}
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(first, last, it)| match last - first {
+            0 => (format!("release {last}"), it),
+            _ => (format!("releases {first} to {last}"), it),
+        })
+        .collect()
+}
+
+/// Declarations by release: the default, cases and timing of one switch.
+pub(crate) fn details(declarations: &Declarations, name: &str) -> String {
+    let mut out = String::new();
+    for (releases, items) in groups(declarations, name, |all| Some(all.to_vec())) {
+        for it in items {
+            let cases = match &it.value {
+                Constant::Choice { cases, .. } => format!(" ({})", cases.join(", ")),
+                _ => String::new(),
+            };
+            let timing = if it.maker == "of" {
+                "next start"
+            } else {
+                &it.maker
+            };
+            out += &format!(
+                "  {releases}: {}{cases}, default {}, {timing}\n",
+                kind(&it.value),
+                shown(&it.value)
+            );
+        }
+    }
+    if let Err(why) = declarations.latest(name) {
+        out += &format!("  {why}\n");
+    }
+    out
+}
+
+/// What one switch does now: its value, plan, next step and where older releases fall back.
+pub(crate) fn status(switches: &Switches, declarations: &Declarations, name: &str) -> String {
+    let describe = |v: &Value| {
+        let mut plan = v.plan.clone();
+        let at = plan
+            .at
+            .take()
+            .map(|at| format!(" from {}", when(at)))
+            .unwrap_or_default();
+        let next = if at.is_empty() {
+            v.due()
+                .map(|t| format!(", next step {}", when(t)))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let differs = |all: &[Export]| all.iter().any(|it| !fits(&it.value, &v.value));
+        let fallback: Vec<String> = groups(declarations, name, |all| differs(all).then_some(()))
+            .into_iter()
+            .map(|(releases, ())| releases)
+            .collect();
+        let fallback = fallback.join(", ");
+        let fallback = if fallback.is_empty() {
+            String::new()
+        } else {
+            format!(" (falls back to the default in {fallback})")
+        };
+        let share = plan.shares.now;
+        let rest = plan.encode();
+        let rest = rest.strip_prefix(&share.to_string()).unwrap_or(&rest);
+        format!("{} at {share}%{rest}{at}{next}{fallback}", shown(&v.value))
+    };
+    let mut out = switches
+        .values
+        .get(name)
+        .and_then(|setting| setting.live.as_ref())
+        .map_or_else(|| "each release's default".into(), describe);
+    if let Some(waiting) = switches
+        .values
+        .get(name)
+        .and_then(|setting| setting.waiting.as_ref())
+    {
+        out += &format!(", waiting: {}", describe(waiting));
+    }
+    out
 }
 
 impl Value {
