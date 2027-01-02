@@ -721,3 +721,102 @@ fn main() -> text {
     });
     assert!(out.contains("too deep"), "{out}");
 }
+
+#[test]
+fn whole_number_floats_decode_as_ints() {
+    let text = r#"
+use json
+type Boxed { n: int, d: duration = 0ms, at: time? = nil }
+fn read(from: text) -> text {
+  let it: Boxed = json.decode(from) else err { return "!{err.message}" }
+  return json.encode(it)
+}
+fn of(n: text) -> text { read("\{\"n\":{n}}") }
+fn main() -> text {
+  [
+    of("1.0")
+    of("-42.00")
+    of("0.0")
+    of("-0.0")
+    of("-0.00e+500")
+    of("0e-500")
+    of("1e2")
+    of("1E3")
+    of("1.5e1")
+    of("1.25e2")
+    of("1200e-2")
+    of("1.000000000000000000000")
+    of("0.0000000000000000000001e22")
+    of("9223372036854775807.0")
+    of("-9223372036854775808.0")
+    of("9.223372036854775807e18")
+    of("-9.223372036854775808e18")
+    of("92233720368547758070e-1")
+    of("-92233720368547758080e-1")
+    of("1e18")
+    read("\{\"n\":0,\"d\":1500.0,\"at\":1766600000000.0}")
+    read("\{\"n\":0,\"d\":2e3,\"at\":1e12}")
+    // Fractional values, overflow, and invalid syntax are rejected.
+    of("1.5")
+    of("0.1")
+    of("1200e-3")
+    of("1.000000000000000000001")
+    of("9223372036854775807.5")
+    of("1e-1000000")
+    of("9223372036854775808.0")
+    of("9.223372036854775808e18")
+    of("-9.223372036854775809e18")
+    of("1e19")
+    of("1e999999999999")
+    of("92233720368547758080e-1")
+    of("1.")
+    of(".0")
+    of("01.0")
+    of("1e")
+    read("\{\"n\":0,\"d\":1.5}")
+  ].join("\n")
+}
+"#;
+    let want = [
+        r#"{"n":1,"d":0,"at":null}"#,
+        r#"{"n":-42,"d":0,"at":null}"#,
+        r#"{"n":0,"d":0,"at":null}"#,
+        r#"{"n":0,"d":0,"at":null}"#,
+        r#"{"n":0,"d":0,"at":null}"#,
+        r#"{"n":0,"d":0,"at":null}"#,
+        r#"{"n":100,"d":0,"at":null}"#,
+        r#"{"n":1000,"d":0,"at":null}"#,
+        r#"{"n":15,"d":0,"at":null}"#,
+        r#"{"n":125,"d":0,"at":null}"#,
+        r#"{"n":12,"d":0,"at":null}"#,
+        r#"{"n":1,"d":0,"at":null}"#,
+        r#"{"n":1,"d":0,"at":null}"#,
+        r#"{"n":9223372036854775807,"d":0,"at":null}"#,
+        r#"{"n":-9223372036854775808,"d":0,"at":null}"#,
+        r#"{"n":9223372036854775807,"d":0,"at":null}"#,
+        r#"{"n":-9223372036854775808,"d":0,"at":null}"#,
+        r#"{"n":9223372036854775807,"d":0,"at":null}"#,
+        r#"{"n":-9223372036854775808,"d":0,"at":null}"#,
+        r#"{"n":1000000000000000000,"d":0,"at":null}"#,
+        r#"{"n":0,"d":1500,"at":"2025-12-24T18:13:20Z"}"#,
+        r#"{"n":0,"d":2000,"at":"2001-09-09T01:46:40Z"}"#,
+        "!n isn't a whole number",
+        "!n isn't a whole number",
+        "!n isn't a whole number",
+        "!n isn't a whole number",
+        "!n isn't a whole number",
+        "!n isn't a whole number",
+        "!n is too large",
+        "!n is too large",
+        "!n is too large",
+        "!n is too large",
+        "!n is too large",
+        "!n is too large",
+        "!n isn't a whole number",
+        "!n isn't a whole number",
+        "!n isn't a whole number",
+        "!n isn't a whole number",
+        "!d isn't a whole number",
+    ];
+    assert_eq!(with(text, gave), want.join("\n"));
+}

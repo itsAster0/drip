@@ -562,11 +562,72 @@ fn word(r: Reader, all: text) -> bool {
 }
 
 fn whole(r: Reader) -> int! {
+  let first = peek(r)
+  let from = r.at
   numeral(r, " isn't a whole number") else fail
-  if !r.whole { fail(" isn't a whole number") }
-  let is_least = r.all == -9223372036854775807 - 1
-  if r.zeros > 0 || is_least && !r.minus { fail(" is too large") }
-  return if r.minus { r.all } else { -r.all }
+  if r.whole {
+    let is_least = r.all == -9223372036854775807 - 1
+    if r.zeros > 0 || is_least && !r.minus { fail(" is too large") }
+    return if r.minus { r.all } else { -r.all }
+  }
+  return whole_decimal(r, from, r.at)
+}
+
+// A JSON number with `.` or `e`/`E` is an `int` when its exact value has no fractional part and fits in 64 bits.
+fn whole_decimal(r: Reader, from: int, end: int) -> int! {
+  var i = from
+  let minus = r.signs[i] == 45
+  if minus { i += 1 }
+  var dot = -1
+  var first_nz = -1
+  var last_nz = -1
+  while i < end {
+    let sign = r.signs[i]
+    if sign == 101 || sign == 69 { break }
+    if sign == 46 {
+      dot = i
+    } else if sign != 48 {
+      if first_nz < 0 { first_nz = i }
+      last_nz = i
+    }
+    i += 1
+  }
+  if first_nz < 0 { return 0 }
+  if dot < 0 { dot = i }
+  var exp = 0
+  if i < end {
+    i += 1
+    let less = r.signs[i] == 45
+    if less || r.signs[i] == 43 { i += 1 }
+    var by = 0
+    while i < end {
+      by = min(by * 10 + (r.signs[i] - 48), 1000000000000)
+      i += 1
+    }
+    exp = if less { -by } else { by }
+  }
+  let place = if last_nz < dot { dot - 1 - last_nz } else { dot - last_nz }
+  let shift = place + exp
+  if shift < 0 { fail(" isn't a whole number") }
+  var all = 0
+  var at = first_nz
+  while at <= last_nz {
+    let sign = r.signs[at]
+    if sign != 46 {
+      let digit = sign - 48
+      if all < -922337203685477580 || all == -922337203685477580 && digit > 8 { fail(" is too large") }
+      all = all * 10 - digit
+    }
+    at += 1
+  }
+  if shift > 18 { fail(" is too large") }
+  for _ in 0..shift {
+    if all < -922337203685477580 { fail(" is too large") }
+    all = all * 10
+  }
+  let is_least = all == -9223372036854775807 - 1
+  if is_least && !minus { fail(" is too large") }
+  return if minus { all } else { -all }
 }
 
 fn number(r: Reader) -> num! {
