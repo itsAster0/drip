@@ -46,7 +46,7 @@ What is sent is the signature's length as `u32`, the signature (ECDSA with P-256
 | Most | |
 |---|---|
 | The list, its signature | 256 KB, 72 bytes |
-| Files, one file, all files | 1,000, 4 MB, 16 MB |
+| Files, one file, all files | 1,000, 16 MB, 32 MB |
 | Air assets, one picture, all pictures | 64, 4 MB, 32 MB (`16 MB` default), 16,384 px per side, 16,000,000 pixels |
 | Types inside each other | 16 |
 | Release data | 4,096 bytes |

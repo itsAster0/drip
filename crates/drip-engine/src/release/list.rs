@@ -88,6 +88,8 @@ pub struct WayBack {
 
 /// The most pictures over the air in one release.
 pub const MAX_AIR_ASSETS: usize = 64;
+/// The most bytes of one picture over the air.
+pub const MAX_AIR_ASSET: u32 = 4 << 20;
 /// The most bytes of all pictures over the air in one release.
 pub const MAX_AIR_ASSETS_TOTAL: u64 = 32 << 20;
 /// The longest side of a picture over the air, in pixels.
@@ -515,7 +517,7 @@ impl List {
             if !is_air_asset_path(path) {
                 return Err("a picture over the air has a path that isn't allowed");
             }
-            if asset.size == 0 || asset.size > MAX_FILE {
+            if asset.size == 0 || asset.size > MAX_AIR_ASSET {
                 return Err("a picture over the air is empty or too large");
             }
             if asset.width == 0
@@ -1116,7 +1118,7 @@ mod tests {
             "the files are too large"
         );
         assert_eq!(
-            why(&|l| l.files = vec![file(MAX_FILE); 5]),
+            why(&|l| l.files = vec![file(MAX_FILE); 3]),
             "the files are too large"
         );
         let host = "a web address has a character that isn't allowed";
@@ -1453,7 +1455,7 @@ mod tests {
         );
 
         // 0 bytes or over 4 MB per file are refused.
-        for bad_size in [0, MAX_FILE + 1] {
+        for bad_size in [0, MAX_AIR_ASSET + 1] {
             let mut wrong = sample();
             let (path, asset) = entry(0, bad_size);
             wrong.air_assets.insert(path, asset);
@@ -1467,7 +1469,7 @@ mod tests {
         // 8 x 4 MB = 32 MB fits; 8 x 4 MB + 1 byte is refused.
         let mut exact_max = sample();
         for i in 0..8 {
-            let (path, asset) = entry(i, MAX_FILE);
+            let (path, asset) = entry(i, MAX_AIR_ASSET);
             exact_max.air_assets.insert(path, asset);
         }
         assert!(exact_max.encode().is_ok());

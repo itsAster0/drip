@@ -4,7 +4,7 @@ use crate::{
     keeper::{Done, Keeper},
     state::{Book, Change},
 };
-use drip_engine::release::{Key, MAX_FILE, is_channel};
+use drip_engine::release::{Key, MAX_FILE, MAX_RELEASE, is_channel};
 use drip_release::MAX_SLIP;
 
 /// Permission for one operation or one kind of channel change.
@@ -313,7 +313,7 @@ impl Context<'_> {
                         items.push(match got {
                             Ok(bytes) => {
                                 total += bytes.len();
-                                if total > 16 << 20 {
+                                if total > MAX_RELEASE as usize {
                                     return Err(invalid());
                                 }
                                 Item::Bytes(bytes)

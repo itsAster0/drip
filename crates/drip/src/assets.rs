@@ -3,7 +3,7 @@
 use crate::image_size;
 use crate::release::{Result, at, one, read};
 use drip_engine::release::{
-    AirAsset, MAX_AIR_ASSETS, MAX_AIR_ASSETS_TOTAL, MAX_FILE, Name, is_air_asset_path, sha256,
+    AirAsset, MAX_AIR_ASSET, MAX_AIR_ASSETS, MAX_AIR_ASSETS_TOTAL, Name, is_air_asset_path, sha256,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -119,7 +119,7 @@ pub fn read_air_files(
         }
         let size = u32::try_from(bytes.len())
             .ok()
-            .filter(|size| *size <= MAX_FILE)
+            .filter(|size| *size <= MAX_AIR_ASSET)
             .ok_or_else(|| {
                 one(format!(
                     "`{rel}` is {} bytes, and each picture over the air can be at most 4 MB",

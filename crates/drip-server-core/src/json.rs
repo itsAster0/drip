@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt::{self, Write};
 
 pub const INPUT: usize = 64 << 10;
-const OUTPUT: usize = 16 << 20;
+const OUTPUT: usize = 48 << 20;
 const DEPTH: usize = 16;
 
 #[derive(Debug, PartialEq)]

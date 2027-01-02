@@ -24,7 +24,7 @@ pub use download::{
     Channels, Download, Next, Want, file_path, is_in, is_in_by, list_path, packed_file_path,
 };
 pub use list::{
-    AirAsset, Feature, Field, File, Key, Kind, List, Look, MAX_AIR_ASSET_PIXELS,
+    AirAsset, Feature, Field, File, Key, Kind, List, Look, MAX_AIR_ASSET, MAX_AIR_ASSET_PIXELS,
     MAX_AIR_ASSET_SIDE, MAX_AIR_ASSETS, MAX_AIR_ASSETS_TOTAL, MAX_DATA_BYTES, Shape, Type, WayBack,
     Weight, is_air_asset_path,
 };
@@ -41,9 +41,9 @@ pub const MAX_LIST: usize = 256 << 10;
 /// The most files of a release.
 pub const MAX_FILES: usize = 1000;
 /// The most bytes of one file.
-pub const MAX_FILE: u32 = 4 << 20;
+pub const MAX_FILE: u32 = 16 << 20;
 /// The most bytes of all files together.
-pub const MAX_RELEASE: u64 = 16 << 20;
+pub const MAX_RELEASE: u64 = 32 << 20;
 /// The most bytes of a signature. ECDSA with P-256 never needs more, written as DER.
 pub const MAX_SIGNATURE: usize = 72;
 
