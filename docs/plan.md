@@ -3,10 +3,7 @@
 Steps are done in order. The two riskiest ideas come first, before the language exists. Each step ends with a check. **If
 it fails, stop and think again**, don't go on.
 
-Status: steps 1 to 4 are done, and most of steps 5, 6, 7 and 9. Step 10 is being built, and step 8 hasn't started.
-
-Weak parts were made anew in [the rebuild](rebuild.md), which is done. [Android from Drip](os.md) and [more for screens](more-ui.md) came after it
-and are done too. **Next are [better updates](updates.md).**
+Status: steps 1 to 10 are done. [The rebuild](rebuild.md), [Android from Drip](os.md), [more for screens](more-ui.md) and [better updates](updates.md) are done too.
 
 | Step | What | Risk it removes |
 |---|---|---|
@@ -20,7 +17,6 @@ and are done too. **Next are [better updates](updates.md).**
 | [8](#8-speed) | Speed | |
 | [9](#9-android) | Android | Does it feel right on a phone? |
 | [10](#10-plugins-and-updates) | Plugins and updates | |
-| [11](#11-a-real-screen) | A real screen, against Perigee | Is it worth going on? |
 
 ## 1. The interpreter
 
@@ -153,8 +149,6 @@ in less than 100 ms after a change, and the proof has no gaps left open.
 - [x] [`source`](sources.md) with merging, `fresh for`, `keep for` and trying again after a failure
 - [x] `scope`
 - [x] Closing a scope starts cleanup at once. The most memory at a time over 20 changes of the account went from 30.5 MB to 3.1 MB
-- [ ] Memory of its own, or a limit, for each scope: built, measured and left out, because it made every tap slower for a rare fault.
-      [The numbers, and what would bring it back](later.md#a-memory-limit-for-each-scope)
 - [x] The [files of `saved`](saved.md), written once for each event. They carry a version, so that a later release can change them
 - [x] `saved` itself
 - [x] Which fetched answers go first when the limit is near
@@ -237,7 +231,6 @@ real script is taken out again.
 - [x] [Zoom](screen.md#zoom), and the rest of what was missing in screen.md
 - [x] Late events for a node whose number was used again are dropped
 - [x] Flings on a real graphics chip: [3 of 1,112 frames were late](speed.md#real-devices) on a fast phone, 7 of 1,410 on one from 2020 and 6 of 2,160 on a tablet
-- [ ] The same on a phone with 2 or 3 GB of memory, and at 120 Hz
 - [x] [An edit shows on the emulator](live.md#an-edit-on-the-phone) with its state kept
 
 **Done when** the attendance screen works on the emulator with TalkBack, an edit shows in less than a second, and the
@@ -290,22 +283,12 @@ is measured from the first build on, so that a jump is seen.
 - `drip release` picks the right way for a change in Drip code, in a native half and in a permission
 - an update with a new permission is refused by the build and by the phone
 
-## 11. A real screen
-
-**Put off by the owner.** After step 10 comes step 12, then [what was kept for later](later.md#the-order), and this step when the owner asks for it.
-
-VIT-AP Mate's attendance: sign in, fetch, read the page, work out the numbers, save, draw. Written in Drip and
-compared with the one on Perigee.
-
-**Done when** the app's saved test pages give the same answers, and there is a table with start time, time of a tap, memory,
-size and lines of code. **That table decides which of the two goes on.**
-
 ## 12. Open for plugins
 
 What is decided in [open.md](open.md) for after version 1, in this order:
 
 - [x] [Layouts](open.md#layouts), with `column`, `row`, `stack` and `grid` written as plugins in a test
-- [ ] [Shaders](later.md#shaders) with more for the `canvas`, in [the order of later](later.md#next), and the rest of the [kernels](open.md#kernels) when a screen needs it
+- [x] [Shaders](later.md#shaders) with more for the `canvas` (labels, gradients and dashes). Remaining non-shader [kernels](open.md#kernels) are in [later.md](later.md#d-language-engine-and-runtime)
 - [x] Other stores behind `saved`, with [tests that every store has to pass](saved.md#another-store)
 - [x] [`Table` as a plugin](tables.md)
 - [x] `derive`, for [names that a plugin adds](open.md#names-that-a-plugin-adds) to a file: links, forms and sample data

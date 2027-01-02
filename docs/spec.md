@@ -1518,12 +1518,4 @@ conversions, global names, and hooks that change state when a value changes.
 
 ## Still open
 
-- How much one app may save, and what happens when the phone is full.
-- Two scopes of the same kind open at once.
-- How a plugin's own view, such as a web page, scrolls and clips inside our parts.
-- Animation, drags and sheets. All of them as built-in functions and inputs, without new words. The owner's proposal is in
-  [later.md](later.md#motion).
-- Work that a screen repeats on every draw, such as sorting a long list. The compiler could keep the last
-  answer of a function that only reads.
-- How a fetched record says that a field was left out, for merging.
-- A name for the language. It's called Drip for now.
+All remaining open items (two scopes of the same kind, native view scroll/clip rules, and the final language name) are tracked in [later.md](later.md#the-list).

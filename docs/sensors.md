@@ -102,9 +102,4 @@ never on redraw, and sends `false` on hide or shutdown.
 
 ## Later: renderer sources
 
-Later any plugin may declare a named numeric source, e.g. `pub track roll`.
-Generate `sensors.roll() -> Moving`. Bind its ID like [drag.x](views.md#tracks)
-in `box(rotate: sensors.roll()) { icon("plane") }`. Renderer calls the provider's
-`attach(name, publish: (Double) -> Unit) -> detach` on first mount. Share the
-latest number, initially zero. Invalidate on change and sample at vsync without
-script. Detach on hide or last unmount. Also fits audio meters and stylus pressure.
+Tracked in [later.md](later.md#d-language-engine-and-runtime). Any plugin could declare a named numeric source (e.g. `pub track roll`), generating `sensors.roll() -> Moving` bound like [drag.x](views.md#tracks) so the renderer samples it at vsync without running script code.

@@ -134,11 +134,4 @@ digits after `.`, and works everywhere including in a `worker fn`. Writing for p
 
 ## Later, or in a plugin
 
-| What | Where |
-|---|---|
-| Money, "5 minutes ago", the order of names in a language | A plugin |
-| Names of days such as "Thu", a span of two dates | When an app needs them. Each is one more text in the table |
-| The year, month and day of a `date`, the day after it, and a time from a `date` and a clock in a zone | When an app needs them. The language counts with them already |
-| Another table for a test, such as `with Language("hi")` | When an app needs it. `Language.use` in a test changes only the texts |
-| Forms for more than one number in a text, and for "he" and "she" | After version 1. Until then, two texts and an `if` |
-| Files for the programs of translators | A tool that turns `texts` into theirs and back |
+Deferred i18n items (multi-number and gender forms, short day names, date spans, `ago()`, `with Language("hi")` in tests, and translator file import/export) are tracked in [later.md](later.md#d-language-engine-and-runtime).

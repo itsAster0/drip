@@ -417,7 +417,7 @@ is another one. An app without translations never asks, and goes by the phone.
 
 ## What needs no bytes of its own
 
-From a list of the owner's of 23 December 2026, and from [what Mate needed](plan.md#11-a-real-screen). All that needed bytes is built.
+From a list of the owner's of 23 December 2026, and from what Mate needed. All that needed bytes is built.
 
 - **Headers that stay at the top of a list** are a track: the header moves with the scroll from its own place to the next header's. The
   engine knows both places. So it's never a frame late. [How to write one](views.md#lists-and-pages).
