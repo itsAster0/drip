@@ -44,6 +44,80 @@ struct Names<'n> {
     taken: BTreeSet<String>,
 }
 
+/// One function of a generated Kotlin interface.
+pub struct Method {
+    /// Its Kotlin name, after keywords and the names of the interface are escaped with `_`.
+    pub name: String,
+    /// The name of the call in Drip, for a function of the effect itself.
+    pub drip: Option<String>,
+    /// The names and types of its parameters, as the interface writes them.
+    pub params: Vec<(String, String)>,
+    /// Whether a class has to override it, or the interface already has a body.
+    pub required: bool,
+}
+
+/// The methods that [`interface`] writes for one effect.
+pub fn methods(typed: &App, native: &Native, code: &Code, effect: &Effect) -> Vec<Method> {
+    let file = typed.decls[effect.id].file;
+    let names = Names {
+        typed,
+        native,
+        taken: taken(typed, file, code),
+    };
+    let mut all = vec![];
+    for call in &effect.calls {
+        let (name, params) = signature(&names, call);
+        all.push(Method {
+            name,
+            drip: Some(call.name.clone()),
+            params,
+            required: true,
+        });
+    }
+    if has_words(typed, effect.id) {
+        let list = names.own("List", "kotlin.collections");
+        let word = names.own("Word", "drip.plugin");
+        all.push(Method {
+            name: "words".into(),
+            drip: None,
+            params: vec![("words".into(), format!("{list}<{word}>"))],
+            required: false,
+        });
+    }
+    if !effect.events.is_empty() {
+        let text = names.own("String", "kotlin");
+        let flag = names.own("Boolean", "kotlin");
+        all.push(Method {
+            name: "listening".into(),
+            drip: None,
+            params: vec![("event".into(), text), ("yes".into(), flag)],
+            required: false,
+        });
+    }
+    all
+}
+
+/// The Kotlin name of a call and its parameters.
+fn signature(names: &Names, call: &Call) -> (String, Vec<(String, String)>) {
+    let kind = match call.how {
+        How::Told => None,
+        How::Waits => Some(names.own("Call", "drip.plugin")),
+        How::Fails => Some(names.own("Tries", "drip.plugin")),
+    };
+    let first = kind.map(|kind| {
+        (
+            "call".to_string(),
+            format!("{kind}<{}>", names.ty(&call.result)),
+        )
+    });
+    let inputs = call
+        .inputs
+        .iter()
+        .map(|(name, ty)| (free(name, &TAKEN), names.ty(ty)));
+    let params: Vec<(String, String)> = first.into_iter().chain(inputs).collect();
+    (free(&call.name, &TAKEN), params)
+}
+
 impl Names<'_> {
     /// `String`, or `kotlin.String` where a plugin has a `String` of its own.
     fn own(&self, name: &str, package: &str) -> String {
@@ -278,18 +352,12 @@ fn interface(out: &mut String, names: &Names, effect: &Effect) {
         "\n/** The class that does it is called `{name}Answer`. */\ninterface {name} {{\n"
     );
     for call in &effect.calls {
-        let kind = match call.how {
-            How::Told => None,
-            How::Waits => Some(names.own("Call", "drip.plugin")),
-            How::Fails => Some(names.own("Tries", "drip.plugin")),
-        };
-        let first = kind.map(|kind| format!("call: {kind}<{}>", names.ty(&call.result)));
-        let inputs = call
-            .inputs
+        let (name, params) = signature(names, call);
+        let all: Vec<String> = params
             .iter()
-            .map(|(name, ty)| format!("{}: {}", free(name, &TAKEN), names.ty(ty)));
-        let all: Vec<String> = first.into_iter().chain(inputs).collect();
-        *out += &format!("    fun {}({})\n", free(&call.name, &TAKEN), all.join(", "));
+            .map(|(name, ty)| format!("{name}: {ty}"))
+            .collect();
+        *out += &format!("    fun {name}({})\n", all.join(", "));
     }
     if has_words(names.typed, effect.id) {
         let list = names.own("List", "kotlin.collections");

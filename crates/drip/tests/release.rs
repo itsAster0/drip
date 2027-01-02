@@ -54,7 +54,7 @@ impl Project {
         project.write("plugins/http_android/plugin.drip", NEEDS_INTERNET);
         project.write(
             "plugins/http_android/native/HttpAnswer.kt",
-            "class HttpAnswer",
+            "package plugin.http_android\nimport drip.plugin.Tries\nimport plugin.http.Http\nclass HttpAnswer(app: App) : Http {\n  override fun get(call: Tries<String>, url: String) { call.done(\"\") }\n}\n",
         );
         project.write("AndroidManifest.xml", &manifest(&["INTERNET"]));
         assert!(project.drip(&["keys", "app.drip", "--no-passphrase"]).0);

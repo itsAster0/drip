@@ -3,6 +3,7 @@
 
 mod each;
 mod kotlin;
+mod kotlin_check;
 mod rust;
 
 use crate::app;
@@ -11,7 +12,8 @@ use crate::release::mark;
 use crate::run::{checked, main_of};
 pub use drip_compiler::native::shown_part;
 use drip_compiler::native::{
-    Case, Effect, How, Input, Is, Native, Phone, Ty, View, Zero, answered, done, native, phones,
+    Call, Case, Effect, How, Input, Is, Native, Phone, Ty, View, Zero, answered, done, native,
+    phones,
 };
 use drip_compiler::tree::FnKind;
 use drip_compiler::typed::{App, DeclKind, EffectKind, From, Id};
@@ -267,7 +269,7 @@ const FIRST: &str = "// `drip native` wrote this file. A change here is lost.\n"
 
 /// Finds the code for each effect that a plugin answers and for each native view, and says what is missing.
 pub fn find(app: &app::App, typed: &App) -> (Code, Vec<String>) {
-    let (code, mut missing, views) = inspect(app, typed, phones(typed).0);
+    let (code, mut missing, views) = inspect(app, typed, phones(typed).0, false);
     for error in views {
         if let Some(fix) = error.fix {
             let shown = show_place(&app.shown(), error.file, error.span, &error.message);
@@ -288,13 +290,18 @@ pub fn missing_views(app: &app::App, typed: &App) -> Vec<Error> {
         return vec![];
     }
     let views = phones(typed).0;
-    if views.is_empty() {
+    if views.is_empty() && answered(typed).is_empty() {
         return vec![];
     }
-    inspect(app, typed, views).2
+    inspect(app, typed, views, true).2
 }
 
-fn inspect(app: &app::App, typed: &App, views: Vec<Phone>) -> (Code, Vec<String>, Vec<Error>) {
+fn inspect(
+    app: &app::App,
+    typed: &App,
+    views: Vec<Phone>,
+    check_bindings: bool,
+) -> (Code, Vec<String>, Vec<Error>) {
     let mut code = Code {
         kotlin: BTreeMap::new(),
         rust: BTreeMap::new(),
@@ -303,6 +310,8 @@ fn inspect(app: &app::App, typed: &App, views: Vec<Phone>) -> (Code, Vec<String>
         early: BTreeSet::new(),
     };
     let mut missing = vec![];
+    let mut errors = vec![];
+    let mut pending = vec![];
     let mut texts: BTreeMap<usize, Texts> = BTreeMap::new();
     let mut read = |file: usize, does: &str| -> Result<Texts, String> {
         if let Some(texts) = texts.get(&file) {
@@ -316,7 +325,7 @@ fn inspect(app: &app::App, typed: &App, views: Vec<Phone>) -> (Code, Vec<String>
             }
             let text = fs::read_to_string(&path).unwrap_or_default();
             if path.extension().is_some_and(|it| it == "kt") {
-                found.kotlin.push(text);
+                found.kotlin.push((path, text));
             } else if path == folder.join("lib.rs") {
                 found.rust = text;
             }
@@ -338,10 +347,18 @@ fn inspect(app: &app::App, typed: &App, views: Vec<Phone>) -> (Code, Vec<String>
             }
         };
         let class = format!("{name}Answer");
-        let kotlin = texts.kotlin.iter().any(|text| has(text, "class", &class));
+        let kotlin = texts
+            .kotlin
+            .iter()
+            .any(|(_, text)| has(text, "class", &class));
         let rust = has(&texts.rust, "struct", &class);
         match (kotlin, rust) {
-            (true, false) => _ = code.kotlin.insert(id, file),
+            (true, false) => {
+                _ = code.kotlin.insert(id, file);
+                if check_bindings {
+                    pending.push((id, name.clone(), class, texts.kotlin.clone()));
+                }
+            }
             (false, true) => _ = code.rust.insert(id, file),
             (true, true) => missing.push(format!("The plugin `{plugin}` does the effect `{name}` twice, in Kotlin and in Rust")),
             (false, false) => missing.push(format!(
@@ -351,11 +368,15 @@ fn inspect(app: &app::App, typed: &App, views: Vec<Phone>) -> (Code, Vec<String>
             )),
         }
     }
-    let mut errors = vec![];
     for view in views {
         let (name, plugin) = (&view.name, &typed.files[view.file].name);
         let (message, fix) = match read(view.file, "it has a native view") {
-            Ok(texts) if texts.kotlin.iter().any(|text| has(text, "class", name)) => {
+            Ok(texts)
+                if texts
+                    .kotlin
+                    .iter()
+                    .any(|(_, text)| has(text, "class", name)) =>
+            {
                 code.views.insert(format!("{plugin}.{name}"), view.file);
                 continue;
             }
@@ -377,6 +398,33 @@ fn inspect(app: &app::App, typed: &App, views: Vec<Phone>) -> (Code, Vec<String>
             edits: vec![],
             notes: vec![],
         });
+    }
+    for (id, name, class, kotlin) in pending {
+        let found = match native(typed, &[id], &[]) {
+            Ok(found) => found,
+            Err(_) => continue,
+        };
+        let Some(effect) = found.effects.first() else {
+            continue;
+        };
+        let methods = kotlin::methods(typed, &found, &code, effect);
+        let problems = kotlin_check::check(&methods, &kotlin, &class, &name);
+        if problems.is_empty() {
+            continue;
+        }
+        let (file, span) = answer_place(typed, id, code.kotlin[&id]);
+        for problem in problems {
+            errors.push(Error {
+                file,
+                span,
+                code: "E094".into(),
+                warning: false,
+                message: problem.message,
+                fix: Some(problem.fix),
+                edits: vec![],
+                notes: vec![],
+            });
+        }
     }
     // One that works in Drip can still bring something for the manifest, such as a permission that Android gives without a question.
     for (_, file) in done(typed) {
@@ -432,9 +480,20 @@ pub fn unanswered(app: &app::App, typed: &App, built: &Built) -> Vec<String> {
     all
 }
 
+/// Where the answer to an effect is declared in the plugin, for an error about its Kotlin.
+fn answer_place(typed: &App, effect: Id, file: usize) -> (usize, drip_compiler::Span) {
+    let found = typed.decls.iter().find_map(|decl| match &decl.kind {
+        DeclKind::Answer { effect: of, .. } if *of == effect && decl.file == file => {
+            Some((decl.file, decl.span))
+        }
+        _ => None,
+    });
+    found.unwrap_or((typed.decls[effect].file, typed.decls[effect].span))
+}
+
 #[derive(Default, Clone)]
 struct Texts {
-    kotlin: Vec<String>,
+    kotlin: Vec<(PathBuf, String)>,
     rust: String,
 }
 
