@@ -89,7 +89,7 @@ internal object Web {
 
     private fun thread(run: () -> Unit) = Thread(run, "web").apply { isDaemon = true }.start()
 
-    private fun serve(socket: Socket) = try {
+    private fun serve(socket: Socket): Unit = try {
         socket.sendBufferSize = SOCKET_BUFFER
         socket.use {
             val from = BufferedInputStream(it.getInputStream())
@@ -122,7 +122,7 @@ internal object Web {
             }
             if (path.startsWith("/slow")) {
                 // Ends when the other side hangs up, in one way or another. It may have done so before the answer was written.
-                if (sent.isSuccess) runCatching { from.read() }
+                if (sent.isSuccess) runCatching { from.read() }.let {}
                 left += path
             }
             Unit

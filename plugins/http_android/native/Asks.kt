@@ -156,7 +156,7 @@ private fun <T> fetch(
     val gone = AtomicBoolean()
     call.onCancel {
         gone.set(true)
-        open.get()?.let { active -> thread(isDaemon = true) { runCatching { active.disconnect() } } }
+        open.get()?.let { active -> thread(isDaemon = true) { runCatching { active.disconnect() }.let {} } }
     }
     var at = try {
         URL(url)

@@ -145,7 +145,7 @@ class LocationAnswer(private val app: App) : Location {
             }
             return runCatching { first.get(wait, TimeUnit.MILLISECONDS) }.getOrNull()
         } finally {
-            runCatching { manager.removeUpdates(listener) }
+            runCatching { manager.removeUpdates(listener) }.let {}
         }
     }
 

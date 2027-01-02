@@ -236,7 +236,7 @@ internal class Plans private constructor(
                 it.getInt("id"), it.optString("word").ifEmpty { null }, time("every"), time("at"), it.getBoolean("network"),
                 it.getBoolean("charging"), it.getLong("ran"), time("moment"), it.getBoolean("exact"), it.optBoolean("directBoot", false),
             )
-        }
+        }.let {}
         return plans
     }
 
@@ -244,7 +244,7 @@ internal class Plans private constructor(
         val mirrored = LinkedHashMap<String, Plan>()
         for ((name, plan) in all) if (plan.directBoot) mirrored[name] = plan
         if (mirrored.isEmpty()) {
-            runCatching { directFile.delete() }
+            runCatching { directFile.delete() }.let {}
             return
         }
         write(directFile, mirrored, includeWord = false)

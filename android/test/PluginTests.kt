@@ -2670,7 +2670,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         until("the middle") { it.one("/slow")!!.loaded == 150_000L }
         val job = Loads.FIRST + it.loads.find("/slow")!!.number
         val said = runner.uiAutomation.executeShellCommand("cmd jobscheduler timeout drip.demo $job")
-        android.os.ParcelFileDescriptor.AutoCloseInputStream(said).use { it.readBytes() }
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(said).use { it.readBytes().let {} }
         until("the stop") { it.one("/slow")!!.state == State.Waiting }
         same(150_000L, it.one("/slow")!!.loaded)
         begins(scheduler.allPendingJobs.single { it.id == job })
@@ -3826,7 +3826,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             when (req.path) {
                 "/silent" -> {
                     // Stay silent until client drops us.
-                    while (req.input.read() >= 0) Unit
+                    while (req.input.read() >= 0) {}
                 }
                 "/keepalive" -> {
                     var pongs = 0
@@ -3838,7 +3838,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                         }
                     }
                     WsServer.sendServerFrame(req.output, 0x1, "still-here".toByteArray())
-                    while (req.input.read() >= 0) Unit
+                    while (req.input.read() >= 0) {}
                 }
                 "/flood" -> {
                     val body = "x".repeat(60_000)
@@ -3991,7 +3991,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             val lon = parts[2].toDouble()
             check(lat in 41.0..41.3 && lon in -8.8..-8.4) { "unexpected place: $got" }
         } finally {
-            runCatching { shell("cmd location providers remove-test-provider gps") }
+            runCatching { shell("cmd location providers remove-test-provider gps") }.let {}
         }
     },
 
@@ -4451,7 +4451,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                                 else -> reply(404, "missing".toByteArray())
                             }
                         }
-                    }
+                    }.let {}
                 }
             }
         }
@@ -4464,7 +4464,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                             (s as javax.net.ssl.SSLSocket).startHandshake()
                             s.getInputStream().read()
                         }
-                    }
+                    }.let {}
                 }
             }
         }
@@ -4560,8 +4560,8 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         } finally {
             alive.set(false)
             releaseSlow.countDown()
-            runCatching { server.close() }
-            runCatching { tlsServer.close() }
+            runCatching { server.close() }.let {}
+            runCatching { tlsServer.close() }.let {}
             httpThread.join(1000)
             tlsThread.join(1000)
             dir.deleteRecursively()
@@ -4649,7 +4649,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                                 else -> reply(404, "missing".toByteArray())
                             }
                         }
-                    }
+                    }.let {}
                 }
             }
         }
@@ -4814,7 +4814,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             }
         } finally {
             alive.set(false)
-            runCatching { server.close() }
+            runCatching { server.close() }.let {}
             httpThread.join(1000)
         }
     },
@@ -4904,7 +4904,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                                 }
                             }
                         }
-                    }
+                    }.let {}
                 }
             }
         }
@@ -4938,7 +4938,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             files.loads.remove("/gzip.txt")
             files.loads.remove("/post.bin")
             alive.set(false)
-            runCatching { server.close() }
+            runCatching { server.close() }.let {}
             serverThread.join(1000)
         }
     },

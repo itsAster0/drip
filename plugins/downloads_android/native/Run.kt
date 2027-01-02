@@ -332,7 +332,7 @@ internal class Run(private val context: Context, private val loads: Loads, val l
                     }
                 }
             } finally {
-                runCatching { keep() }
+                runCatching { keep() }.let {}
             }
             orRefused { keep() }
         }

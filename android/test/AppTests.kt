@@ -201,7 +201,7 @@ private fun World.kit(name: String) {
     shot("$name-2")
     // As the phone writes them. The day is the 24th of December 2026.
     for ((part, sign) in listOf("day" to "2026", "time" to ":")) {
-        press(main { renderer.view.words().first { sign in it }.toString() })
+        press(main { renderer.view.words().first { sign in it } })
         shows(if (part == "day") "24" else "Minute")
         shot("$name-$part")
         named(said("$name-$part"))
@@ -737,8 +737,11 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
     "phrases: what a swipe does has a name for a long press and a screen reader" to {
         fun card(text: String): BoxPart {
             var step = showing(text)!!
-            while ((step as? BoxPart)?.offers.isNullOrEmpty()) step = step.parent as View
-            return step as BoxPart
+            while (true) {
+                val box = step as? BoxPart
+                if (box != null && !box.offers.isNullOrEmpty()) return box
+                step = step.parent as View
+            }
         }
         val milk = spoken().single { node -> node.actionList.any { it.label == "Remove Milk" } }
         same(false, milk.isLongClickable, "a second way to the same")
@@ -1130,7 +1133,7 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
     "rows: what a plugin holds moves with its row, and is there again after a job without the app" to {
         fun field() = renderer.view.parts().filterIsInstance<EditText>().firstOrNull()
         /** The one view that the plugin got, for the row with this text. */
-        fun held(text: String): View? = generateSequence(showing(text) as View?) { it.parent as? View }.firstOrNull { it is Content }
+        fun held(text: String): View? = generateSequence(showing(text)) { it.parent as? View }.firstOrNull { it is Content }
         /** While the keyboard comes or goes, a row can be away for a moment. */
         fun <T> with(text: String, run: (View) -> T): T {
             var done: List<T> = emptyList()

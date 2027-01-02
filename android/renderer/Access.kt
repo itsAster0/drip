@@ -122,8 +122,9 @@ internal class Access(private val view: View, private val screen: Screen) {
             info.addAction(AccessibilityAction.ACTION_SCROLL_FORWARD)
             info.addAction(AccessibilityAction.ACTION_SCROLL_BACKWARD)
         }
-        if (Build.VERSION.SDK_INT < 30 && !says?.value.isNullOrEmpty()) {
-            info.contentDescription = listOfNotNull(info.contentDescription, says?.value).joinToString()
+        val said = says?.value
+        if (Build.VERSION.SDK_INT < 30 && !said.isNullOrEmpty()) {
+            info.contentDescription = listOfNotNull(info.contentDescription, said).joinToString()
         }
     }
 

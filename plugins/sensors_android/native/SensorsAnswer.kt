@@ -52,7 +52,7 @@ internal interface SensorSource {
 
 private object From30 {
     fun displayRotation(context: Context): Int =
-        runCatching { context.display?.rotation ?: Surface.ROTATION_0 }.getOrDefault(Surface.ROTATION_0)
+        runCatching { context.display.rotation }.getOrDefault(Surface.ROTATION_0)
 }
 
 private class AndroidSensorSource(private val app: App) : SensorSource {
@@ -101,7 +101,7 @@ private class AndroidSensorSource(private val app: App) : SensorSource {
                     cachedBootCount = lines[0].toInt()
                     cachedBootSinceMs = lines[1].toLong()
                 }
-            }
+            }.let {}
         }
         val approx = ((System.currentTimeMillis() - SystemClock.elapsedRealtime()) / 1000L) * 1000L
         if (bootCount >= 0) {
@@ -111,7 +111,7 @@ private class AndroidSensorSource(private val app: App) : SensorSource {
             val next = if (approx == cachedBootSinceMs) approx + 1000L else approx
             cachedBootCount = bootCount
             cachedBootSinceMs = next
-            runCatching { bootFile.writeText("$bootCount\n$next\n") }
+            runCatching { bootFile.writeText("$bootCount\n$next\n") }.let {}
             return next
         }
         if (cachedBootSinceMs != Long.MIN_VALUE && abs(approx - cachedBootSinceMs) < 60_000L) { // fixed: allow clock drift when Android hides the boot count
@@ -119,7 +119,7 @@ private class AndroidSensorSource(private val app: App) : SensorSource {
         }
         cachedBootCount = -1
         cachedBootSinceMs = approx
-        runCatching { bootFile.writeText("-1\n$approx\n") }
+        runCatching { bootFile.writeText("-1\n$approx\n") }.let {}
         return approx
     }
 
@@ -166,7 +166,7 @@ private class AndroidSensorSource(private val app: App) : SensorSource {
         context.registerReceiver(receiver, IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
             addAction(Intent.ACTION_SCREEN_ON)
         })
-        return { runCatching { context.unregisterReceiver(receiver) } }
+        return { runCatching { context.unregisterReceiver(receiver) }.let {} }
     }
 }
 

@@ -108,7 +108,7 @@ internal class Places(private val context: Context, private val home: File) {
         when {
             load.to != "Public" -> base(load.to)?.let { File(it, "${load.number}").deleteRecursively() }
             public == null -> {}
-            Build.VERSION.SDK_INT >= 29 -> runCatching { resolver.delete(Uri.parse(public), null, null) }
+            Build.VERSION.SDK_INT >= 29 -> runCatching { resolver.delete(Uri.parse(public), null, null) }.let {}
             else -> File(public).delete()
         }
         load.public = null

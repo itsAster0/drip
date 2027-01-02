@@ -117,7 +117,7 @@ internal class NoticesBoot : BroadcastReceiver() {
                     .putExtra("notice", name)
                     .putExtra("news", news)
                 context.sendBroadcast(intent)
-            }
+            }.let {}
         }
 
         fun restoreAll(context: Context, now: Long = System.currentTimeMillis()): Int {
@@ -208,7 +208,7 @@ internal class NoticesBoot : BroadcastReceiver() {
                     builder.addExtras(extras)
                     manager.notify(name, ID, builder.build())
                     restored += 1
-                }
+                }.let {}
             }
             if (expired.isNotEmpty()) {
                 val edit = prefs.edit()

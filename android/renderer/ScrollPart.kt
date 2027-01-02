@@ -311,9 +311,9 @@ internal class ScrollPart(screen: Screen) : Group(screen), Source {
             wishUnderKeyboard = false
             keyboardWish = null
         }
-        if (hadWish && screen.keyboardMoves.running) {
+        if (askedWish != null && screen.keyboardMoves.running) {
             wishUnderKeyboard = true
-            val wanted = if (across) askedWish!!.x else askedWish!!.y
+            val wanted = if (across) askedWish.x else askedWish.y
             // While the keyboard is still shrinking this scroll, a wish past the current range waits for room to open.
             keyboardWish = if (wanted > range) askedWish else null
         } else if (fromKeyboard && keyboardWish != null) {

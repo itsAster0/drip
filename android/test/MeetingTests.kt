@@ -63,7 +63,7 @@ internal val meetingTests: List<Pair<String, World.() -> Unit>> = listOf(
         up(padX + (80 * unit()).toInt(), padY - (50 * unit()).toInt())
         until("stroke points delivered") {
             renderer.view.parts().any {
-                val words = (it as? drip.renderer.TextPart)?.lines?.words?.toString() ?: ""
+                val words = (it as? drip.renderer.TextPart)?.lines?.words ?: ""
                 words.startsWith("touch:2/2 strokes:") && words.substringAfter("strokes:").toInt() >= 4
             }
         }
@@ -77,12 +77,12 @@ internal val meetingTests: List<Pair<String, World.() -> Unit>> = listOf(
             place[0] + input.width / 2 to place[1] + input.height / 2
         }
         val before = main {
-            renderer.view.parts().filterIsInstance<drip.renderer.TextPart>().first().lines?.words?.toString()
+            renderer.view.parts().filterIsInstance<drip.renderer.TextPart>().first().lines?.words
         }
         tap(inX, inY)
         settle()
         same(before, main {
-            renderer.view.parts().filterIsInstance<drip.renderer.TextPart>().first().lines?.words?.toString()
+            renderer.view.parts().filterIsInstance<drip.renderer.TextPart>().first().lines?.words
         }, "tapping multiline input should not trigger touch or strokes")
     },
 
@@ -304,7 +304,7 @@ internal val meetingTests: List<Pair<String, World.() -> Unit>> = listOf(
         shows("sized_page:0")
         fun labelHere(prefix: String): String? =
             renderer.view.parts().filterIsInstance<TextPart>()
-                .mapNotNull { it.lines?.words?.toString() }
+                .mapNotNull { it.lines?.words }
                 .firstOrNull { it.startsWith(prefix) }
         until("first sized page") { labelHere("First:") != null }
         val firstSize = main { labelHere("First:")!! }
@@ -426,7 +426,7 @@ internal val meetingTests: List<Pair<String, World.() -> Unit>> = listOf(
         up(barX + barWidth * 3 / 4, handleY)
         until("drag settled at half") {
             renderer.view.parts().filterIsInstance<TextPart>().any {
-                val words = it.lines?.words?.toString() ?: ""
+                val words = it.lines?.words ?: ""
                 words.startsWith("drag_end:") && abs((words.substringAfter("drag_end:").toIntOrNull() ?: -1) - 120) <= 4
             } && abs(bar.translationX - expectedRest) <= 4f
         }

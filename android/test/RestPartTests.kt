@@ -4,7 +4,7 @@ import drip.renderer.BoxPart
 
 private fun World.findCard(): BoxPart =
     renderer.view.parts().filterIsInstance<BoxPart>().last {
-        it.parts().any { child -> (child as? drip.renderer.TextPart)?.lines?.words?.toString() == "Card" }
+        it.parts().any { child -> (child as? drip.renderer.TextPart)?.lines?.words == "Card" }
     }
 
 internal val restPartTests: List<Pair<String, World.() -> Unit>> = listOf(

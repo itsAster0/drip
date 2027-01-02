@@ -159,7 +159,7 @@ internal object Player {
         if (item == null) return nothing
         wanted = false
         if (ready) {
-            if (state != State.Paused) runCatching { media?.pause() }
+            if (state != State.Paused) runCatching { media?.pause() }.let {}
             state = State.Paused
         }
         quiet()
@@ -348,7 +348,7 @@ internal object Player {
 
     private fun setLevel(level: Float) {
         volume = level
-        runCatching { media?.setVolume(level, level) }
+        runCatching { media?.setVolume(level, level) }.let {}
     }
 
     /** What the player has from Android on its own is 1. */
@@ -451,7 +451,7 @@ internal object Player {
         focus = null
         lowered = false
         setLevel(1f)
-        runCatching { context.unregisterReceiver(unplugged) }
+        runCatching { context.unregisterReceiver(unplugged) }.let {}
     }
 
     // Who hears of it.
@@ -467,8 +467,8 @@ internal object Player {
     }
 
     private fun changed() {
-        if (item != null && wanted) runCatching { awake.acquire() }
-        else if (::context.isInitialized && awake.isHeld) runCatching { awake.release() }
+        if (item != null && wanted) runCatching { awake.acquire() }.let {}
+        else if (::context.isInitialized && awake.isHeld) runCatching { awake.release() }.let {}
         if (item != null) AudioService.show()
         tell()
         ticks()
@@ -500,7 +500,7 @@ internal object Player {
         speed = 1.0
         last = Position(0, null, 1.0, 0, State.Idle)
         watchers.clear()
-        if (::context.isInitialized && awake.isHeld) runCatching { awake.release() }
+        if (::context.isInitialized && awake.isHeld) runCatching { awake.release() }.let {}
     }
 
     // fixed: quiet enough to hear another app's short sound

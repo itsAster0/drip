@@ -60,7 +60,7 @@ class AppEngine(private val make: () -> Engine, private val trouble: (String) ->
         if (newest?.let(work) == true) return
         // It waits until the one before has written everything.
         begin().let {
-            work(it)
+            work(it).let {}
             start(it, it.nobody)
         }
     }

@@ -174,7 +174,7 @@ private object ChromeEngine {
             val timedOut = AtomicBoolean()
             val future = timeouts.schedule({
                 timedOut.set(true)
-                runCatching { inner.disconnect() }
+                runCatching { inner.disconnect() }.let {}
             }, ms.toLong(), TimeUnit.MILLISECONDS)
             return try {
                 mapped(block)

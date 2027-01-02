@@ -315,10 +315,8 @@ internal fun Reader.shapes(): List<Shape> {
         val fillGradient = gradient()
         val lineGradient = gradient()
         val dash = dash()
-        val bounds = if (path != null && (Colours.isShader(fill) || Colours.isShader(line))) {
-            RectF().also { path!!.computeBounds(it, true) }
-        } else {
-            null
+        val bounds = path?.let { at ->
+            if (Colours.isShader(fill) || Colours.isShader(line)) RectF().also { at.computeBounds(it, true) } else null
         }
         shapes += Shape(
             kind, numbers, path, fill, line, width, round,

@@ -73,6 +73,6 @@ internal class Edits(private val engine: Engine, private val activity: DemoActiv
 
     private fun send(write: DataOutputStream.() -> Unit) {
         val stream = out ?: return
-        runCatching { sender.execute { runCatching { stream.write() } } }
+        runCatching { sender.execute { runCatching { stream.write() }.let {} } }.let {}
     }
 }

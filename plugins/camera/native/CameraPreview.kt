@@ -51,6 +51,7 @@ private const val FULL_TURN = 360 // fixed: one full rotation in degrees
 internal class FrameSlot {
     internal class LumaFrame(val data: ByteArray, val width: Int, val height: Int)
 
+    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN") // Only Java's own object can wait.
     private val lock = Object()
     private val pool = arrayOfNulls<ByteArray>(3) // fixed: one buffer each for writing, waiting and decoding
     private var latest: LumaFrame? = null
@@ -107,7 +108,7 @@ internal class FrameSlot {
     /** Blocks without timeout until a frame is published or [stop] is called. */
     fun takeForDecode(): LumaFrame? = synchronized(lock) {
         while (running && latest == null) {
-            runCatching { lock.wait() }
+            runCatching { lock.wait() }.let {}
             wakeCount++
         }
         if (!running) return null
@@ -487,15 +488,15 @@ class CameraPreview(private val app: App) : CameraPreviewView {
         hooksRegistered = true
         (appContext as? Application)?.registerActivityLifecycleCallbacks(lifecycleCallbacks)
         displayManager?.registerDisplayListener(displayListener, Handler(appContext.mainLooper))
-        runCatching { manager?.registerAvailabilityCallback(availabilityCallback, Handler(appContext.mainLooper)) }
+        runCatching { manager?.registerAvailabilityCallback(availabilityCallback, Handler(appContext.mainLooper)) }.let {}
     }
 
     private fun unregisterSystemHooks() {
         if (!hooksRegistered) return
         hooksRegistered = false
         (appContext as? Application)?.unregisterActivityLifecycleCallbacks(lifecycleCallbacks)
-        runCatching { displayManager?.unregisterDisplayListener(displayListener) }
-        runCatching { manager?.unregisterAvailabilityCallback(availabilityCallback) }
+        runCatching { displayManager?.unregisterDisplayListener(displayListener) }.let {}
+        runCatching { manager?.unregisterAvailabilityCallback(availabilityCallback) }.let {}
     }
 
     private fun wantOpenLocked(): Boolean = attached && foreground && !paused && surfaceReady
@@ -631,7 +632,7 @@ class CameraPreview(private val app: App) : CameraPreviewView {
                                 }
                             }
                             if (!keep) {
-                                runCatching { device.close() }
+                                runCatching { device.close() }.let {}
                                 val shouldReopen = synchronized(stateLock) {
                                     if (inFlightGen == gen) inFlightOpening = false
                                     maybeQuitCameraThreadLocked()
@@ -728,14 +729,14 @@ class CameraPreview(private val app: App) : CameraPreviewView {
         recorderToCancel?.let { rec ->
             rec.timeout?.let { handlerToCancel?.removeCallbacks(it) }
         }
-        runCatching { recorderToCancel?.recorder?.reset() }
-        runCatching { recorderToCancel?.recorder?.release() }
-        runCatching { recorderToCancel?.surface?.release() }
+        runCatching { recorderToCancel?.recorder?.reset() }.let {}
+        runCatching { recorderToCancel?.recorder?.release() }.let {}
+        runCatching { recorderToCancel?.surface?.release() }.let {}
         recorderToCancel?.let { CameraFiles.videos.abort(it.file) }
-        runCatching { sesToClose?.close() }
-        runCatching { device?.close() }
-        runCatching { readerToClose?.close() }
-        runCatching { surfaceToRelease?.release() }
+        runCatching { sesToClose?.close() }.let {}
+        runCatching { device?.close() }.let {}
+        runCatching { readerToClose?.close() }.let {}
+        runCatching { surfaceToRelease?.release() }.let {}
         synchronized(stateLock) {
             if (inFlightGen == gen) inFlightOpening = false
             maybeQuitCameraThreadLocked()
@@ -796,12 +797,12 @@ class CameraPreview(private val app: App) : CameraPreviewView {
             }
         }
         if (becameStale) {
-            runCatching { reader.close() }
-            runCatching { pSurface.release() }
+            runCatching { reader.close() }.let {}
+            runCatching { pSurface.release() }.let {}
             return
         }
-        runCatching { oldReader?.close() }
-        runCatching { oldSurface?.release() }
+        runCatching { oldReader?.close() }.let {}
+        runCatching { oldSurface?.release() }.let {}
 
         val callback = object : CameraCaptureSession.StateCallback() {
             override fun onConfigured(captureSession: CameraCaptureSession) {
@@ -814,7 +815,7 @@ class CameraPreview(private val app: App) : CameraPreviewView {
                     }
                 }
                 if (!ok) {
-                    runCatching { captureSession.close() }
+                    runCatching { captureSession.close() }.let {}
                     return
                 }
                 app.main { cancelBusyRetry(reset = true) }
@@ -825,7 +826,7 @@ class CameraPreview(private val app: App) : CameraPreviewView {
             }
 
             override fun onConfigureFailed(captureSession: CameraCaptureSession) {
-                runCatching { captureSession.close() }
+                runCatching { captureSession.close() }.let {}
                 val current = synchronized(stateLock) { generation == gen }
                 if (current) {
                     stopCamera(notifyPaused = false)
@@ -1081,14 +1082,14 @@ class CameraPreview(private val app: App) : CameraPreviewView {
         }
         val pSurface = surfaces.first
         val oldSession = surfaces.second
-        runCatching { oldSession.stopRepeating() }
+        runCatching { oldSession.stopRepeating() }.let {}
         val callback = object : CameraCaptureSession.StateCallback() {
             override fun onConfigured(captureSession: CameraCaptureSession) {
                 onRecordingConfigured(holder, start.device, pSurface, captureSession, start.gen, start.handler)
             }
 
             override fun onConfigureFailed(captureSession: CameraCaptureSession) {
-                runCatching { captureSession.close() }
+                runCatching { captureSession.close() }.let {}
                 abortActiveRecording(holder, deliver = true)
             }
         }
@@ -1118,7 +1119,7 @@ class CameraPreview(private val app: App) : CameraPreviewView {
             }
         }
         if (!valid) {
-            runCatching { captureSession.close() }
+            runCatching { captureSession.close() }.let {}
             return
         }
         try {
@@ -1153,12 +1154,12 @@ class CameraPreview(private val app: App) : CameraPreviewView {
         }
         rec.timeout?.let { handler?.removeCallbacks(it) }
         val oldSession = rec.session
-        runCatching { oldSession?.stopRepeating() }
-        runCatching { oldSession?.close() }
+        runCatching { oldSession?.stopRepeating() }.let {}
+        runCatching { oldSession?.close() }.let {}
         val stopped = rec.limitReached || runCatching { rec.recorder.stop() }.isSuccess
-        runCatching { rec.recorder.reset() }
-        runCatching { rec.recorder.release() }
-        runCatching { rec.surface.release() }
+        runCatching { rec.recorder.reset() }.let {}
+        runCatching { rec.recorder.release() }.let {}
+        runCatching { rec.surface.release() }.let {}
         var stored: File? = null
         val length = rec.file.length()
         if (stopped && length > 0L && length <= rec.maxBytes) {
@@ -1189,17 +1190,17 @@ class CameraPreview(private val app: App) : CameraPreviewView {
         }
         holder.timeout?.let { handler?.removeCallbacks(it) }
         val oldSession = holder.session
-        runCatching { oldSession?.stopRepeating() }
-        runCatching { oldSession?.close() }
+        runCatching { oldSession?.stopRepeating() }.let {}
+        runCatching { oldSession?.close() }.let {}
         releaseRecordingResources(holder)
         restorePreviewAfterRecording(holder.gen)
         if (deliver) deliverVideo(null)
     }
 
     private fun releaseRecordingResources(holder: Recording) {
-        runCatching { holder.recorder.reset() }
-        runCatching { holder.recorder.release() }
-        runCatching { holder.surface.release() }
+        runCatching { holder.recorder.reset() }.let {}
+        runCatching { holder.recorder.release() }.let {}
+        runCatching { holder.surface.release() }.let {}
         CameraFiles.videos.abort(holder.file)
     }
 
@@ -1266,7 +1267,7 @@ class CameraPreview(private val app: App) : CameraPreviewView {
             recorder.prepare()
             return recorder
         } catch (e: Exception) {
-            runCatching { recorder.release() }
+            runCatching { recorder.release() }.let {}
             throw e
         }
     }
@@ -1314,11 +1315,11 @@ class CameraPreview(private val app: App) : CameraPreviewView {
         val closeWork = {
             rec?.timeout?.let { timeout -> handler?.removeCallbacks(timeout) }
             rec?.let { releaseRecordingResources(it) }
-            runCatching { ses?.stopRepeating() }
-            runCatching { ses?.close() }
-            runCatching { dev?.close() }
-            runCatching { reader?.close() }
-            runCatching { surf?.release() }
+            runCatching { ses?.stopRepeating() }.let {}
+            runCatching { ses?.close() }.let {}
+            runCatching { dev?.close() }.let {}
+            runCatching { reader?.close() }.let {}
+            runCatching { surf?.release() }.let {}
         }
         if (handler != null) {
             handler.post {
@@ -1606,7 +1607,7 @@ private object From28 {
 
 private object From30 {
     fun displayRotation(context: Context): Int =
-        runCatching { context.display?.rotation ?: Surface.ROTATION_0 }.getOrDefault(Surface.ROTATION_0)
+        runCatching { context.display.rotation }.getOrDefault(Surface.ROTATION_0)
 }
 
 /**

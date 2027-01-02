@@ -166,10 +166,10 @@ internal class WebSource(private val url: URL, private val stream: Stream, priva
                 }
             }
         } finally {
-            runCatching { flow?.close() }
+            runCatching { flow?.close() }.let {}
             flow = null
             val open = lock.withLock { connection.also { connection = null } }
-            runCatching { open?.disconnect() }
+            runCatching { open?.disconnect() }.let {}
         }
     }
 
@@ -198,8 +198,8 @@ internal class WebSource(private val url: URL, private val stream: Stream, priva
             changed.signalAll()
         }
         finishedFlow?.let { (stream, conn) ->
-            runCatching { stream?.close() }
-            runCatching { conn?.disconnect() }
+            runCatching { stream?.close() }.let {}
+            runCatching { conn?.disconnect() }.let {}
         }
     }
 

@@ -85,7 +85,7 @@ class Runner : Instrumentation() {
                 for (name in listOf("widgets", "releases", "releases.looked", "releases.channel", "releases.chance", "refused", "counts", "air_assets")) File(targetContext.noBackupFilesDir, name).deleteRecursively()
                 runCatching {
                     java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("drip-counts-id") }
-                }
+                }.let {}
                 for (name in listOf("background", "notices", "sensors_boot")) File(targetContext.noBackupFilesDir, name).delete()
                 runOnMainSync { plugin.audio_android.Player.stop() }
                 targetContext.getSystemService(android.app.NotificationManager::class.java).cancelAll()

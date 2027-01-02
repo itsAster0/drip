@@ -7,7 +7,7 @@ import kotlin.math.abs
 
 private fun World.firstBar(): BoxPart = main {
     renderer.view.parts().filterIsInstance<BoxPart>().last {
-        it.parts().any { child -> (child as? drip.renderer.TextPart)?.lines?.words?.toString() == "FirstBar" }
+        it.parts().any { child -> (child as? drip.renderer.TextPart)?.lines?.words == "FirstBar" }
     }
 }
 
