@@ -140,3 +140,75 @@ impl Settings {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_are_read_or_say_what_is_wrong() {
+        let temp =
+            std::env::temp_dir().join(format!("sample-settings-{}", crate::random().unwrap()));
+        let home = temp.join("home");
+        let why = Settings::read(&home).unwrap_err();
+        assert!(
+            why.contains("isn't the folder of a server\n  Fix: `drip-server-sample new "),
+            "{why}"
+        );
+        crate::new(&home).unwrap();
+        // The comments in the new file say what counts without it.
+        let first = std::fs::read_to_string(home.join("settings")).unwrap();
+        let written: String = first
+            .lines()
+            .skip(1)
+            .map(|it| format!("{}\n", &it[2..]))
+            .collect();
+        let plain = format!("{:?}", Settings::read(&home).unwrap());
+        std::fs::write(home.join("settings"), written).unwrap();
+        assert_eq!(format!("{:?}", Settings::read(&home).unwrap()), plain);
+        std::fs::write(home.join("settings"), &first).unwrap();
+        let defaults = Settings::read(&home).unwrap();
+        assert_eq!(defaults.listen, "127.0.0.1:8087".parse().unwrap());
+        assert_eq!(defaults.store, home.join("store"));
+        assert_eq!(defaults.bucket, None);
+        assert_eq!(defaults.region, "us-east-1");
+        assert_eq!(defaults.call, Duration::from_secs(20));
+        assert_eq!(defaults.calls, 16);
+        assert_eq!(defaults.look, Duration::from_secs(60));
+        // Every option counts as written, and a bad one names its line.
+        std::fs::write(
+            home.join("settings"),
+            "listen 0.0.0.0:9000\nstore data\nbucket https://b.example\nregion auto\ncall 5s\ncalls 2\nlook 10s\n",
+        )
+        .unwrap();
+        let all = Settings::read(&home).unwrap();
+        assert_eq!(all.listen, "0.0.0.0:9000".parse().unwrap());
+        assert_eq!(all.store, home.join("data"));
+        assert_eq!(all.bucket.as_deref(), Some("https://b.example"));
+        assert_eq!(all.region, "auto");
+        assert_eq!(all.call, Duration::from_secs(5));
+        assert_eq!(all.calls, 2);
+        assert_eq!(all.look, Duration::from_secs(10));
+        for bad in [
+            "listen",
+            "listen 80",
+            "store",
+            "bucket",
+            "bucket ftp://x.example",
+            "region bad name",
+            "call 0s",
+            "call 301s",
+            "calls 0",
+            "calls x",
+            "calls 101",
+            "look 0s",
+            "look 2h",
+            "color red",
+        ] {
+            std::fs::write(home.join("settings"), format!("\n{bad}\n")).unwrap();
+            let why = Settings::read(&home).unwrap_err();
+            assert!(why.contains("settings:2: "), "{bad}: {why}");
+        }
+        let _ = std::fs::remove_dir_all(&temp);
+    }
+}

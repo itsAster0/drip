@@ -1755,3 +1755,37 @@ fn leaving_out_switches_leaves_the_other_parts_working() {
     );
     running.stop();
 }
+
+#[test]
+fn switches_say_equal_releases_in_one_line() {
+    use crate::switches::{Action, Switches, details, status};
+    let mut declarations = Declarations::default();
+    for n in 1..=9 {
+        let mut fields = BTreeMap::new();
+        let value = match n {
+            1 | 2 => Some(Constant::Int(1)),
+            5 => None,
+            9 => Some(Constant::Bool(true)),
+            _ => Some(Constant::Bool(false)),
+        };
+        if let Some(value) = value {
+            fields.insert("new_list".to_string(), vec![export("new_list", value)]);
+        }
+        declarations.releases.insert(n, fields);
+    }
+    assert_eq!(
+        details(&declarations, "new_list"),
+        "  release 9: bool, default on, next start\n  releases 6 to 8: bool, default off, next start\n\
+         \x20 releases 3 to 4: bool, default off, next start\n  releases 1 to 2: int, default 1, next start\n"
+    );
+    let mut switches = Switches::default();
+    let action = Action::Set(Constant::Bool(true), Rollout::decode("100").unwrap());
+    switches
+        .apply(&declarations, "new_list", &action, NOW)
+        .unwrap();
+    let status = status(&switches, &declarations, "new_list");
+    assert!(
+        status.contains("the default in releases 1 to 2)"),
+        "{status}"
+    );
+}
