@@ -292,6 +292,68 @@ fn from_declarations(why: Trouble) -> Problem {
     }
 }
 
+/// One change typed into the dashboard's switch form.
+#[derive(Default)]
+pub(crate) struct Edit<'a> {
+    pub value: Option<&'a str>,
+    pub share: Option<&'a str>,
+    pub rule: Option<&'a str>,
+    pub steps: Option<&'a str>,
+    pub at: Option<&'a str>,
+}
+
+fn latest<'a>(
+    declarations: &'a Declarations,
+    name: &str,
+) -> Result<&'a drip_code::exports::Export, String> {
+    declarations.latest(name).map_err(|mut why| {
+        if let Some((_, fields)) = declarations.releases.last_key_value()
+            && !fields.contains_key(name)
+        {
+            why += &closest(name, fields.keys().map(String::as_str));
+        }
+        why
+    })
+}
+
+fn text_json(default: &Constant, raw: &str) -> Json {
+    match default {
+        Constant::Int(_) | Constant::Num(_) => Json::Number(raw.to_string()),
+        _ => Json::Text(raw.to_string()),
+    }
+}
+
+/// Checks a change from the dashboard's switch form against the newest declarations.
+pub(crate) fn edit_action(
+    declarations: &Declarations,
+    switches: &Switches,
+    name: &str,
+    edit: Edit<'_>,
+) -> Result<Action, String> {
+    let export = latest(declarations, name)?;
+    let value = edit.value.map(|raw| text_json(&export.value, raw));
+    let asked = Asked {
+        seen: 0,
+        name: name.into(),
+        action: "set".into(),
+        value,
+        share: edit.share.map(str::to_string),
+        rule: edit.rule.map(str::to_string),
+        steps: edit.steps.map(str::to_string),
+        at: edit.at.map(str::to_string),
+        reason: String::new(),
+    };
+    set_action(declarations, switches, &asked)
+}
+
+/// Reads the signed declarations, or says why they can't be used.
+pub(crate) fn declarations(
+    core: &drip_server_core::Core,
+    app: &str,
+) -> Result<Declarations, Problem> {
+    Declarations::load(core, app).map_err(from_declarations)
+}
+
 pub(super) fn post(part: &Part, caller: Option<&Context<'_>>, app: &str, body: &[u8]) -> Response {
     let Some(caller) = caller else {
         return error(401, "This needs a login");

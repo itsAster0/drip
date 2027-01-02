@@ -21,7 +21,15 @@ old modules nothing needs any more (`--keep`, `--older-than`, `--try`, `--yes`).
 `src/main.rs` lists the parts and nothing else:
 
 ```rust
-serve(&[&logins, &previews, &plans, &counts, &stop_bad, &switches])
+serve(&[
+    &logins,
+    &previews,
+    &plans,
+    &counts,
+    &stop_bad,
+    &switches,
+    &dashboard,
+])
 ```
 
 - `logins` adds `Authorization: Bearer <name>:<secret>`, reads the `logins`
@@ -84,6 +92,22 @@ serve(&[&logins, &previews, &plans, &counts, &stop_bad, &switches])
   waits as JSON for a login with `State` on all channels, and takes `set`,
   `stop` and `cancel` with `Share` on all channels. A clock job runs due switch
   starts and steps within their hours.
+- `dashboard` serves browser pages at `/ext/dashboard` and leads `/` there.
+  People log in with the same login and secret as `Authorization: Bearer`; the
+  session cookie is `HttpOnly`, `Secure` and `SameSite=Strict`, and its SHA-256
+  lives under `own/dashboard` for 7 days or until logout. Pages show all apps;
+  one app's channels, shares, plans, waiting releases, previews, counts,
+  switches and releases; and changes 50 at a time. Each button asks what will
+  happen first, then acts as that person through a core `Context` with their
+  apps, channels and actions. Buttons they may not use are hidden and the core
+  still refuses them. Pages have no script or outside files, escape all text
+  and send a token in each form. Counts, stopping rules and switches appear
+  only when their own parts are installed. Remove `&dashboard` from the list
+  in `src/main.rs` to leave it out: no page, cookie or style is served and `/`
+  is not redirected. For trying it on the same computer, login allows plain
+  HTTP origins `http://localhost`, `http://127.0.0.1` and `http://[::1]` with
+  any port. The cookie is still `Secure`: browsers treat localhost as secure
+  for it, but not every browser does, and another address needs HTTPS.
 
 ## Leave one out, or add one
 
@@ -108,6 +132,59 @@ each change names who, when, why and its text, the first change at a revision
 wins, and a writer that dies before updating `latest` is found again. A damaged
 last value stops writers instead of guessing.
 
+## A page of your own beside the dashboard
+
+Add a part of your own to the list in `src/main.rs`. This one uses
+`counts_with` instead of `&counts`: when a phone reports an id of the app's own
+(`id_source own`), the callback keeps the newest release that id is on, and
+`GET /ext/runs/<app>` shows the map as plain text to a login with `State`:
+
+```rust
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use drip_server_core::{Builder, Response, is_app};
+
+let runs: Arc<Mutex<BTreeMap<(String, String), u64>>> =
+    Arc::new(Mutex::new(BTreeMap::new()));
+let seen = runs.clone();
+let counts = counts_with(move |message| {
+    let mut runs = seen.lock().unwrap_or_else(|it| it.into_inner());
+    runs.entry((message.app.clone(), message.id.clone()))
+        .and_modify(|release| *release = (*release).max(message.release))
+        .or_insert(message.release);
+});
+let page = move |builder: Builder, _setup: &Setup| -> Result<Builder, String> {
+    let runs = runs.clone();
+    Ok(builder.route("/ext/runs", move |request, caller| {
+        let Some(caller) = caller else {
+            return Ok(Response::new(401, "text/plain; charset=utf-8", "This needs a login\n"));
+        };
+        let path: Vec<&str> = request.path.iter().map(String::as_str).collect();
+        let ["ext", "runs", app] = path.as_slice() else {
+            return Ok(Response::new(404, "text/plain; charset=utf-8", "Not found\n"));
+        };
+        if !is_app(app) {
+            return Ok(Response::new(404, "text/plain; charset=utf-8", "Not found\n"));
+        }
+        if !caller.may_app(app, drip_server_core::Action::State) {
+            return Ok(Response::new(403, "text/plain; charset=utf-8", "Permission denied\n"));
+        }
+        let runs = runs.lock().unwrap_or_else(|it| it.into_inner());
+        let mut body = String::new();
+        for ((_, id), release) in runs.iter().filter(|((at, _), _)| at == app) {
+            body.push_str(&format!("{id} is on release {release}\n"));
+        }
+        Ok(Response::new(200, "text/plain; charset=utf-8", body))
+    }))
+};
+serve(&[&logins, &previews, &plans, &counts, &stop_bad, &switches, &dashboard, &page]);
+```
+
+A real page would keep its data in `setup.own("runs")` or a bucket so it
+survives restarts, and would use the dashboard's wording and escaping if it
+wrote HTML. Drip maps no own ids itself; a phone can send any id, so show them
+only to people who may see the app, and ask people first where the law says so.
+
 ## Logins
 
 `login <home> <name> [--app a] [--channel c] [--may state,share,stop]` makes a
@@ -131,8 +208,8 @@ warning.
 
 ## Settings left out
 
-The core owns request places and timing, and the sample has no dashboard,
-switches or HTTPS pages of its own. So `settings` here omits the old server's
+The core owns request places and timing, and the sample uses its own parts for
+switches and the dashboard, so `settings` here omits the old server's
 `connections`, `checks`, `head`, `body`, `log`, `counts_days`, `dashboard`,
 `session` and `https`. Folder and S3-like bucket stores, `curl` signing, and
 the warnings for a bucket that does not keep its promise remain.

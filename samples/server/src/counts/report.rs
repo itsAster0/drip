@@ -45,7 +45,91 @@ fn text(out: &mut String, value: &str) {
     out.push('"');
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct CountRow {
+    pub day: String,
+    pub release: u64,
+    pub channel: String,
+    pub starts: u64,
+    pub bad_starts: u64,
+    pub bug_starts: u64,
+    pub crashes: u64,
+    pub late_crashes: u64,
+    pub cut: u64,
+    pub undone: u64,
+    pub id_sources: [u64; 3],
+    pub bugs: Vec<(String, u64)>,
+    pub memory_warnings: u64,
+    pub memory_stops: u64,
+    pub memory_lowered: u64,
+    pub memory_peaks: [u64; 5],
+    pub phones: u64,
+    pub phones_estimated: bool,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct PhoneRow {
+    pub day: String,
+    pub release: u64,
+    pub phones: u64,
+    pub phones_estimated: bool,
+}
+
 impl Report {
+    /// The rows and phone counts this login may see, for a page.
+    pub(crate) fn view(&self, allowed: impl Fn(&str) -> bool) -> (Vec<CountRow>, Vec<PhoneRow>) {
+        let mut rows = vec![];
+        let mut day_people: BTreeMap<(String, u64), Sketch> = BTreeMap::new();
+        for ((date, release, channel), entry) in &self.entries {
+            if !allowed(channel) {
+                continue;
+            }
+            let n = &entry.totals.n;
+            let mut bugs: Vec<_> = entry
+                .totals
+                .bugs
+                .iter()
+                .map(|(place, count)| (place.clone(), *count))
+                .collect();
+            bugs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            rows.push(CountRow {
+                day: date.clone(),
+                release: *release,
+                channel: channel.clone(),
+                starts: n[STARTS],
+                bad_starts: n[BAD],
+                bug_starts: n[BUGS],
+                crashes: n[CRASH],
+                late_crashes: n[LATE_CRASH],
+                cut: n[CUT],
+                undone: entry.undone,
+                id_sources: [n[KEYSTORE], n[RANDOM], n[OWN]],
+                bugs,
+                memory_warnings: n[WARN],
+                memory_stops: n[OVER],
+                memory_lowered: n[LOWER],
+                memory_peaks: [n[PEAK], n[PEAK + 1], n[PEAK + 2], n[PEAK + 3], n[PEAK + 4]],
+                phones: entry.people.count(),
+                phones_estimated: matches!(entry.people, Sketch::Large(_)),
+            });
+            let key = (date.clone(), *release);
+            day_people.entry(key).or_default().join(&entry.people);
+        }
+        let phones = day_people
+            .into_iter()
+            .filter_map(|((day, release), sketch)| {
+                let phones = sketch.count();
+                (phones > 0).then_some(PhoneRow {
+                    day,
+                    release,
+                    phones,
+                    phones_estimated: matches!(sketch, Sketch::Large(_)),
+                })
+            })
+            .collect();
+        (rows, phones)
+    }
+
     pub(super) fn add(&mut self, date: &str, day: &Day) {
         for ((release, _build, channel), totals) in &day.rows {
             let entry = self

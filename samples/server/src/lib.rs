@@ -14,6 +14,7 @@ mod bucket;
 mod check;
 mod counts;
 mod curl;
+mod dashboard;
 mod logins;
 mod own;
 mod plans;
@@ -29,6 +30,7 @@ mod tests;
 mod time;
 
 pub use counts::{Message, counts, counts_with};
+pub use dashboard::dashboard;
 pub use logins::{Logins, logins};
 pub use own::{Own, Value, Values};
 pub use plans::plans;
@@ -39,6 +41,7 @@ pub use stop_bad::stop_bad;
 pub use switches::switches;
 
 use drip_server_core::{Action, Actor, Builder, Core, Store};
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, Weak};
 
 fn random() -> std::io::Result<String> {
@@ -52,11 +55,13 @@ fn random() -> std::io::Result<String> {
 pub type Part<'a> = &'a dyn Fn(Builder, &Setup) -> Result<Builder, String>;
 
 /// The configuration and private storage shared by trusted parts.
+#[derive(Clone)]
 pub struct Setup {
     pub settings: Settings,
     store: Arc<dyn Store>,
     core: Arc<Core>,
-    counts: Mutex<Option<Weak<counts::Counts>>>,
+    counts: Arc<Mutex<Option<Weak<counts::Counts>>>>,
+    present: Arc<Mutex<BTreeSet<String>>>,
 }
 
 impl Setup {
@@ -72,8 +77,25 @@ impl Setup {
             store: settings.storage()?.into(),
             settings,
             core,
-            counts: Mutex::new(None),
+            counts: Arc::new(Mutex::new(None)),
+            present: Arc::new(Mutex::new(BTreeSet::new())),
         })
+    }
+
+    /// Says that a part is in this server, for parts that show or use it.
+    pub(crate) fn mark(&self, name: &str) {
+        self.present
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(name.to_string());
+    }
+
+    /// Whether the named part was installed.
+    pub(crate) fn marked(&self, name: &str) -> bool {
+        self.present
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .contains(name)
     }
 
     /// Gives a part a private store below own/name.
