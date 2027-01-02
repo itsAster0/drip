@@ -478,7 +478,8 @@ fn same_bytes(a: &[u8], b: &[u8]) -> bool {
 /// Adds the login routes to a server.
 pub fn logins(builder: Builder, setup: &Setup) -> Result<Builder, String> {
     let all = Logins::open(&setup.settings.home)?;
-    Ok(setup.join_own_auth(builder, move |token| all.actor(token)))
+    setup.add_own_auth(move |token| all.actor(token));
+    Ok(builder)
 }
 
 pub(crate) fn make_login(home: &Path, name: &str, args: &[&str]) -> Result<String, String> {

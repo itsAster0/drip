@@ -145,11 +145,11 @@ pub fn is_address(name: &str, text: &str) -> Result<String, String> {
 }
 
 /// The lines that every request has. `curl` itself would go from HTTPS to something else, or wait forever.
-pub fn basics(address: &str, wait: u64) -> String {
+pub fn basics(address: &str, wait: f64) -> String {
     let kind = address.split(':').next().unwrap_or("https");
     format!(
         "proto = \"={kind}\"\nmax-time = {wait}\nconnect-timeout = {}\nheader = \"Expect:\"\nuser-agent = \"drip\"\n",
-        wait.min(15)
+        wait.min(15.0)
     )
 }
 

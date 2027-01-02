@@ -1026,3 +1026,185 @@ fn webhooks_keep_one_small_position_file_for_each_address_and_app() {
     let text = std::fs::read_to_string(positions.join(APP)).unwrap();
     assert!(!text.is_empty() && text.len() < 300);
 }
+
+#[test]
+fn outside_logins_limit_hanging_questions_and_keep_own_login_working() {
+    let backend = Backend::new();
+    backend.plan(|_, request| {
+        let token = match request.json().get("token") {
+            Some(Json::Text(token)) => token.clone(),
+            _ => String::new(),
+        };
+        if token.starts_with("slow") {
+            Reply::delay(5.0)
+        } else {
+            Reply::body(b"{}")
+        }
+    });
+    let world = World::new(
+        "outside-logins-limit",
+        &format!("logins_at {}\n", backend.at("/who")),
+    );
+    let own = logins::make_login(&world.home, "owner", &[]).unwrap();
+    let setup = world.setup();
+    let running = setup
+        .build(&[&logins, &outside_logins])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    let threads: Vec<_> = (0..8)
+        .map(|at| {
+            let token = format!("slow{at}");
+            std::thread::spawn(move || api(address, "GET", "/v1/state", &token, "", ""))
+        })
+        .collect();
+    assert!(
+        wait_for(3.0, || backend.requests().len() >= 8),
+        "the eight outside questions didn't all start"
+    );
+    let began = Instant::now();
+    let got = api(address, "GET", "/v1/state", &own, "", "");
+    assert!(got.starts_with("HTTP/1.1 200 "), "{got}");
+    assert!(began.elapsed() < Duration::from_millis(500));
+    let began = Instant::now();
+    let ninth = api(address, "GET", "/v1/state", "ninth", "", "");
+    assert!(ninth.starts_with("HTTP/1.1 401 "), "{ninth}");
+    assert!(
+        began.elapsed() < Duration::from_millis(500),
+        "the ninth waited"
+    );
+    assert_eq!(backend.requests().len(), 8);
+    for thread in threads {
+        assert!(thread.join().unwrap().starts_with("HTTP/1.1 401 "));
+    }
+    // The ninth wasn't kept: after the gate is free it is asked, and its nobody is then kept.
+    assert!(api(address, "GET", "/v1/state", "ninth", "", "").starts_with("HTTP/1.1 401 "));
+    assert_eq!(backend.requests().len(), 9);
+    assert!(api(address, "GET", "/v1/state", "ninth", "", "").starts_with("HTTP/1.1 401 "));
+    assert_eq!(backend.requests().len(), 9);
+    running.stop();
+}
+
+#[test]
+fn outside_logins_do_not_keep_failed_questions() {
+    let backend = Backend::new();
+    let counts = Arc::new(Mutex::new(BTreeMap::<String, usize>::new()));
+    let tally = counts.clone();
+    backend.plan(move |_, request| {
+        let token = match request.json().get("token") {
+            Some(Json::Text(token)) => token.clone(),
+            _ => String::new(),
+        };
+        let mut counts = tally.lock().unwrap_or_else(|it| it.into_inner());
+        let count = counts.entry(token.clone()).or_insert(0);
+        *count += 1;
+        let first = *count == 1;
+        match (token.as_str(), first) {
+            ("status", true) => Reply::status(500),
+            ("wrong", true) => Reply::body(b"not json"),
+            ("slow", true) => Reply::delay(3.0),
+            _ => reply_json(
+                r#"{"name":"ok","apps":["in.example"],"channels":["*"],"may":["state"]}"#,
+            ),
+        }
+    });
+    let world = World::new(
+        "outside-logins-failures",
+        &format!("logins_at {}\n", backend.at("/who")),
+    );
+    let setup = world.setup();
+    let running = setup
+        .build(&[&outside_logins])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    for token in ["status", "wrong"] {
+        assert!(api(address, "GET", "/v1/state", token, "", "").starts_with("HTTP/1.1 401 "));
+        assert!(api(address, "GET", "/v1/state", token, "", "").starts_with("HTTP/1.1 200 "));
+        assert_eq!(counts.lock().unwrap()[token], 2);
+    }
+    let began = Instant::now();
+    assert!(api(address, "GET", "/v1/state", "slow", "", "").starts_with("HTTP/1.1 401 "));
+    assert!(began.elapsed() < Duration::from_secs(2));
+    assert!(api(address, "GET", "/v1/state", "slow", "", "").starts_with("HTTP/1.1 200 "));
+    assert_eq!(counts.lock().unwrap()["slow"], 2);
+    running.stop();
+}
+
+#[test]
+fn outside_logins_accept_names_the_core_takes() {
+    let backend = Backend::new();
+    backend.plan(|_, request| {
+        let map = request.json();
+        let token = match map.get("token") {
+            Some(Json::Text(token)) => token.as_str(),
+            _ => "",
+        };
+        let name = match token {
+            "email" => "ann@example.com".to_string(),
+            "pipe" => "user|123".to_string(),
+            "space" => "ann smith".to_string(),
+            "long80" => "a".repeat(80),
+            "long81" => "a".repeat(81),
+            "trimmed" => " ann".to_string(),
+            "control" => "ann\nsmith".to_string(),
+            _ => "nobody".to_string(),
+        };
+        let map = BTreeMap::from([
+            ("name".to_string(), Json::Text(name)),
+            ("apps".to_string(), Json::Array(vec![Json::Text("in.example".into())])),
+            ("channels".to_string(), Json::Array(vec![Json::Text("*".into())])),
+            ("may".to_string(), Json::Array(vec![Json::Text("state".into())])),
+        ]);
+        Reply::body(&Json::Object(map).encode().unwrap())
+    });
+    let world = World::new(
+        "outside-logins-names",
+        &format!("logins_at {}\n", backend.at("/who")),
+    );
+    let setup = world.setup();
+    let running = setup
+        .build(&[&outside_logins])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    for token in ["email", "pipe", "space", "long80"] {
+        let got = api(address, "GET", "/v1/state", token, "", "");
+        assert!(got.starts_with("HTTP/1.1 200 "), "{token}: {got}");
+    }
+    for token in ["long81", "trimmed", "control"] {
+        let got = api(address, "GET", "/v1/state", token, "", "");
+        assert!(got.starts_with("HTTP/1.1 401 "), "{token}: {got}");
+    }
+    running.stop();
+}
+
+#[test]
+fn a_custom_part_can_still_set_auth_when_no_part_gave_a_check() {
+    let world = World::new("custom-auth", "");
+    let setup = world.setup();
+    let custom = |builder: drip_server_core::Builder, _setup: &Setup| {
+        Ok(builder.auth(|token| {
+            Ok((token == "magic").then(|| {
+                drip_server_core::Actor::new(
+                    "custom",
+                    &[APP],
+                    &["*"],
+                    &[drip_server_core::Action::State],
+                )
+            }))
+        }))
+    };
+    let running = setup
+        .build(&[&custom])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    assert!(api(address, "GET", "/v1/state", "magic", "", "").starts_with("HTTP/1.1 200 "));
+    assert!(api(address, "GET", "/v1/state", "other", "", "").starts_with("HTTP/1.1 401 "));
+    running.stop();
+}

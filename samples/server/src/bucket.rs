@@ -64,7 +64,7 @@ impl Bucket {
         // Over HTTPS the bucket would believe the length alone. With this it refuses what was changed or cut on its way.
         format!(
             "{}{}request = \"{method}\"\nheader = \"x-amz-content-sha256: {}\"\n",
-            basics(&self.address, self.call),
+            basics(&self.address, self.call as f64),
             self.signs,
             sha256(body)
         )
@@ -433,7 +433,7 @@ impl Store for Bucket {
     }
 
     fn is_public(&self, path: &str) -> io::Result<bool> {
-        let config = basics(&self.address, self.call);
+        let config = basics(&self.address, self.call as f64);
         let config = format!("{config}url = \"{}/{}\"\n", self.address, plain(path)?);
         Ok(curl(&config, MOST).is_ok_and(|it| it.0 == 200))
     }

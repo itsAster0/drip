@@ -136,14 +136,25 @@ impl Signer {
         Ok(key)
     }
 
-    /// One signed POST of JSON, with at most 64 KiB of answer. Error text never contains a token,
-    /// phone data, an answer or the secret.
+    /// One signed POST of JSON with a whole number of seconds, for the webhooks.
     pub(crate) fn post(
         &self,
         address: &str,
         body: &[u8],
         now: u64,
         wait: u64,
+    ) -> Result<(u16, Vec<u8>), String> {
+        self.post_for(address, body, now, wait as f64)
+    }
+
+    /// One signed POST of JSON, with at most 64 KiB of answer. Error text never contains a token,
+    /// phone data, an answer or the secret.
+    pub(crate) fn post_for(
+        &self,
+        address: &str,
+        body: &[u8],
+        now: u64,
+        wait: f64,
     ) -> Result<(u16, Vec<u8>), String> {
         let key = self.key()?;
         let aside = Aside::new().map_err(|error| format!("the body can't be kept: {error}"))?;

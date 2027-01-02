@@ -69,16 +69,15 @@ pub struct Setup {
     core: Arc<Core>,
     counts: Arc<Mutex<Option<Weak<counts::Counts>>>>,
     present: Arc<Mutex<BTreeSet<String>>>,
-    auth: Arc<Mutex<Arc<Mutex<AuthSlots>>>>,
+    auth: Arc<Mutex<AuthChecks>>,
 }
 
 type AuthCheck = Arc<dyn Fn(&str) -> Option<Actor> + Send + Sync>;
 
 #[derive(Default)]
-struct AuthSlots {
+struct AuthChecks {
     own: Option<AuthCheck>,
     outside: Option<AuthCheck>,
-    installed: bool,
 }
 
 impl Setup {
@@ -96,7 +95,7 @@ impl Setup {
             core,
             counts: Arc::new(Mutex::new(None)),
             present: Arc::new(Mutex::new(BTreeSet::new())),
-            auth: Arc::new(Mutex::new(Arc::new(Mutex::new(AuthSlots::default())))),
+            auth: Arc::new(Mutex::new(AuthChecks::default())),
         })
     }
 
@@ -130,75 +129,56 @@ impl Setup {
         Actor::new(name, &["*"], &["*"], actions)
     }
 
-    /// Joins a server login check into the one auth hook, before the outside check.
-    pub(crate) fn join_own_auth(
+    /// The server's own login check. `build` joins it before any outside check.
+    pub(crate) fn add_own_auth(
         &self,
-        builder: Builder,
         check: impl Fn(&str) -> Option<Actor> + Send + Sync + 'static,
-    ) -> Builder {
-        self.join_auth(builder, true, Arc::new(check))
-    }
-
-    /// Joins the outside login check into the one auth hook, after the own check.
-    pub(crate) fn join_outside_auth(
-        &self,
-        builder: Builder,
-        check: impl Fn(&str) -> Option<Actor> + Send + Sync + 'static,
-    ) -> Builder {
-        self.join_auth(builder, false, Arc::new(check))
-    }
-
-    fn join_auth(&self, builder: Builder, own: bool, check: AuthCheck) -> Builder {
-        let slots = self
-            .auth
+    ) {
+        self.auth
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .clone();
-        let installed = {
-            let mut slots = slots.lock().unwrap_or_else(|error| error.into_inner());
-            if own {
-                slots.own = Some(check);
-            } else {
-                slots.outside = Some(check);
-            }
-            check_installed(&mut slots)
-        };
-        if installed {
-            return builder;
+            .own = Some(Arc::new(check));
+    }
+
+    /// An outside login check, asked only when the own check doesn't know the token.
+    pub(crate) fn add_outside_auth(
+        &self,
+        check: impl Fn(&str) -> Option<Actor> + Send + Sync + 'static,
+    ) {
+        self.auth
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .outside = Some(Arc::new(check));
+    }
+
+    /// Installs the selected parts in order, then joins their one auth hook if any gave one.
+    pub fn build(&self, parts: &[Part<'_>]) -> Result<Builder, String> {
+        let builder = parts
+            .iter()
+            .try_fold(Builder::new(self.core.clone()), |builder, part| {
+                part(builder, self)
+            })?;
+        let checks = std::mem::take(
+            &mut *self
+                .auth
+                .lock()
+                .unwrap_or_else(|error| error.into_inner()),
+        );
+        if checks.own.is_none() && checks.outside.is_none() {
+            return Ok(builder);
         }
-        builder.auth(move |token| {
-            let (own, outside) = {
-                let slots = slots.lock().unwrap_or_else(|error| error.into_inner());
-                (slots.own.clone(), slots.outside.clone())
-            };
-            if let Some(own) = own
+        Ok(builder.auth(move |token| {
+            if let Some(own) = &checks.own
                 && let Some(actor) = own(token)
             {
                 return Ok(Some(actor));
             }
-            if let Some(outside) = outside
+            if let Some(outside) = &checks.outside
                 && let Some(actor) = outside(token)
             {
                 return Ok(Some(actor));
             }
             Ok(None)
-        })
+        }))
     }
-
-    /// Installs the selected parts in order.
-    pub fn build(&self, parts: &[Part<'_>]) -> Result<Builder, String> {
-        let fresh = Arc::new(Mutex::new(AuthSlots::default()));
-        *self.auth.lock().unwrap_or_else(|error| error.into_inner()) = fresh;
-        parts
-            .iter()
-            .try_fold(Builder::new(self.core.clone()), |builder, part| {
-                part(builder, self)
-            })
-    }
-}
-
-fn check_installed(slots: &mut AuthSlots) -> bool {
-    let already = slots.installed;
-    slots.installed = true;
-    already
 }
