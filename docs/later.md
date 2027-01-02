@@ -45,11 +45,11 @@ Everything that isn't built yet lives in one list here, in the order we'd take i
 
 - [ ] Bridge: generate typings for `.jar`/`.aar` libraries (`drip android`), and inspect live bridged objects by class and owner
 - [ ] `web`: optional `X-Requested-With` suppression via an `androidx.webkit` plugin
-- [ ] `downloads`: `If-Range` + `Last-Modified`, `Retry-After` delays, and a foreground-service fallback for aggressive OEM battery killers
-- [ ] `audio`: restarting playback from a media-button receiver after process death, artwork in `MediaMetadata`, and an optional ducking mode
+- [x] `downloads`: `If-Range` + `Last-Modified`, `Retry-After` delays, and a foreground-service fallback for aggressive OEM battery killers
+- [x] `audio`: restarting playback from a media-button receiver after process death, artwork in `MediaMetadata`, and an optional ducking mode
 - [x] `background` and `notices`: Direct Boot (`LOCKED_BOOT_COMPLETED`) support and an OEM battery-exemption settings helper
 - [x] `camera`: zoom, exposure and video recording
-- [ ] `http` and `sockets`: dedicated HTTP/2 transport plugin, WebSocket `permessage-deflate` and binary frames
+- [x] `http` and `sockets`: HTTP/2 transport (via `http_engine`), WebSocket `permessage-deflate` and binary frames
 
 ### F. Platforms, editors and tooling
 
