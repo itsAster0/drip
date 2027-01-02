@@ -42,14 +42,14 @@ internal interface Heard {
 }
 
 /** Open from the start, so that it's still there at its turn when somebody makes room in the cache. */
-internal class FileSource(path: String) : Source {
+internal class FileSource(val path: String) : Source {
     private val file = FileInputStream(path)
 
     override fun attach(player: MediaPlayer) = player.setDataSource(file.fd)
     override fun close() = file.close()
 }
 
-internal class Item(val source: Source, val title: String, val by: String)
+internal class Item(val source: Source, val title: String, val by: String, val artwork: Artwork? = null)
 
 /**
  * The one player of the process, with the list of what comes next. An engine ends when the user leaves the app, so nothing here belongs to one.
@@ -94,6 +94,10 @@ internal object Player {
     /** Where it goes, until it's there. */
     private var target: Long? = null
 
+    /** The level that the decoder has now. */
+    internal var volume = 1f
+        private set
+
     /** The script that waits for the first sound. */
     private var starting: Tries<Unit>? = null
 
@@ -122,6 +126,27 @@ internal object Player {
         speed = 1.0
         wanted = true
         prepare(first)
+    }
+
+    /** A button of a headset or Bluetooth, after Android ended the app. */
+    fun restore(app: Context): Boolean {
+        if (item != null) return false
+        val saved = LastTrack.read(app) ?: run {
+            LastTrack.forget(app)
+            return false
+        }
+        if (!AudioService.beginFromButton(app)) {
+            saved.item.source.close()
+            return false
+        }
+        context = app.applicationContext
+        clear()
+        playback = saved.how
+        index = 0
+        speed = 1.0
+        wanted = true
+        prepare(saved.item)
+        return true
     }
 
     fun append(next: Item): Error? {
@@ -191,6 +216,7 @@ internal object Player {
     }
 
     fun stop() {
+        if (::context.isInitialized) LastTrack.forget(context)
         if (item != null) end(State.Idle) else if (state != State.Idle) rest(State.Idle, 0)
     }
 
@@ -202,6 +228,7 @@ internal object Player {
         ready = false
         length = null
         target = null
+        LastTrack.update(context, next, playback)
         next.source.open(object : Heard {
             private fun main(run: () -> Unit) {
                 handler.post { if (item === next) run() }
@@ -306,6 +333,7 @@ internal object Player {
     /** Whether Android lets it be heard. */
     private fun play(): Boolean {
         if (!loud()) return false
+        setLevel(if (lowered) DUCKED else 1f)
         try {
             media!!.start()
         } catch (_: IllegalStateException) {
@@ -318,6 +346,11 @@ internal object Player {
         return true
     }
 
+    private fun setLevel(level: Float) {
+        volume = level
+        runCatching { media?.setVolume(level, level) }
+    }
+
     /** What the player has from Android on its own is 1. */
     private fun hurry() = try {
         val player = media!!
@@ -328,6 +361,7 @@ internal object Player {
     }
 
     private fun end(how: State) {
+        if (how == State.Failed && ::context.isInitialized) LastTrack.forget(context)
         val at = if (how == State.Ended) length ?: at() else if (how == State.Failed) at() else 0
         clear()
         rest(how, at)
@@ -371,12 +405,8 @@ internal object Player {
     // Other sound on the phone.
 
     private var listens = false
-    private val focus by lazy {
-        AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(sound)
-            // Words can't be understood below another sound, so it pauses where Android would only make it quieter.
-            .setWillPauseWhenDucked(true)
-            .setOnAudioFocusChangeListener({ if (it < 0 && listens) pause() }, handler).build()
-    }
+    private var focus: AudioFocusRequest? = null
+    private var lowered = false
     internal val unplugged = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (listens) pause()
@@ -385,18 +415,42 @@ internal object Player {
 
     private fun loud(): Boolean {
         if (listens) return true
-        if (audio.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false
+        val ask = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(sound)
+            // Pause where Android would only make it quieter, unless this start asks for ducking.
+            .setWillPauseWhenDucked(!playback.duck)
+            .setOnAudioFocusChangeListener({ hears(it) }, handler).build()
+        if (audio.requestAudioFocus(ask) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false
         val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
         if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(unplugged, filter, Context.RECEIVER_NOT_EXPORTED)
         else context.registerReceiver(unplugged, filter)
+        focus = ask
         listens = true
+        lowered = false
         return true
+    }
+
+    private fun hears(change: Int) {
+        if (!listens) return
+        when {
+            change == AudioManager.AUDIOFOCUS_GAIN -> lower(false)
+            change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK && playback.duck -> lower(true)
+            change < 0 -> pause()
+        }
+    }
+
+    private fun lower(yes: Boolean) {
+        if (lowered == yes) return
+        lowered = yes
+        setLevel(if (yes) DUCKED else 1f)
     }
 
     private fun quiet() {
         if (!listens) return
         listens = false
-        audio.abandonAudioFocusRequest(focus)
+        focus?.let { audio.abandonAudioFocusRequest(it) }
+        focus = null
+        lowered = false
+        setLevel(1f)
         runCatching { context.unregisterReceiver(unplugged) }
     }
 
@@ -436,4 +490,19 @@ internal object Player {
         handler.removeCallbacks(tick)
         if (state == State.Playing && watchers.isNotEmpty()) handler.postDelayed(tick, playback.tick)
     }
+
+    /** Only tests: as if Android ended the process, without touching the saved track. */
+    internal fun forgetForTest() {
+        clear()
+        handler.removeCallbacks(tick)
+        state = State.Idle
+        index = 0
+        speed = 1.0
+        last = Position(0, null, 1.0, 0, State.Idle)
+        watchers.clear()
+        if (::context.isInitialized && awake.isHeld) runCatching { awake.release() }
+    }
+
+    // fixed: quiet enough to hear another app's short sound
+    private const val DUCKED = 0.2f
 }

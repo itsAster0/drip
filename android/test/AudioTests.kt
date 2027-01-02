@@ -4,6 +4,9 @@ import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.net.Uri
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaMetadata
@@ -25,8 +28,10 @@ import plugin.audio.Playback
 import plugin.audio.Stream
 import plugin.audio.State
 import plugin.audio_android.AudioAnswer
+import plugin.audio_android.AudioService
 import plugin.audio_android.AudioWebAnswer
 import plugin.audio_android.Heard
+import plugin.audio_android.MediaButtonReceiver
 import plugin.audio_android.Player
 import plugin.audio_android.WebSource
 import java.io.File
@@ -93,8 +98,29 @@ internal class Listening(val world: World, hosts: String = "a.example.com") : Ou
     }
 
     fun file(name: String, seconds: Double) = File(app.context.cacheDir, "saved").apply { mkdirs() }.resolve(name).also { it.writeBytes(tone(seconds)) }
-    fun plays(file: File, title: String = "", by: String = "", paused: Long = 300000, queue: Long = 100) = same("ok", ask { audio.file(it, Image(file), title, by, how.copy(queue = queue, paused = paused)) }, "start")
-    fun adds(file: File) = ask { audio.append(it, Image(file), "", "") }
+    fun picture(name: String, width: Int = 64, height: Int = 64): File {
+        val out = File(app.context.cacheDir, "saved").apply { mkdirs() }.resolve(name)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.MAGENTA)
+        out.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        bitmap.recycle()
+        return out
+    }
+    fun plays(
+        file: File,
+        title: String = "",
+        by: String = "",
+        paused: Long = 300000,
+        queue: Long = 100,
+        duck: Boolean = false,
+        keep: Boolean = false,
+        artwork: File? = null,
+    ) = same(
+        "ok",
+        ask { audio.file(it, Image(file), title, by, how.copy(queue = queue, paused = paused, duck = duck, keep = keep), artwork?.let(::Image)) },
+        "start",
+    )
+    fun adds(file: File) = ask { audio.append(it, Image(file), "", "", null) }
     fun now(): Position = if (Looper.myLooper() == Looper.getMainLooper()) Player.now() else world.main { Player.now() }
     fun until(state: State, seconds: Int = 20, index: Long? = null) = world.until("$state", seconds) { Player.now().let { it.state == state && (index == null || it.index == index) } }
     fun pause() = ask { audio.pause(it) }
@@ -115,7 +141,7 @@ private fun World.service() = activity.getSystemService(ActivityManager::class.j
 private const val NOTHING = "failed 4 Nothing is playing"
 
 // As the settings have them.
-private val how = Playback(letters = 128, queue = 100, paused = 300_000, tick = 1000, slowest = 50, fastest = 200)
+private val how = Playback(letters = 128, queue = 100, paused = 300_000, tick = 1000, slowest = 50, fastest = 200, duck = false, keep = false)
 private val stream = Stream(
     block = BLOCK.toLong(), ahead = 3, stall = 500, connect = 15_000, wait = 30_000, later = 10_000, patience = 30_000,
     idle_retry = 10_000, retry = 500, max_retry = 4000,
@@ -190,10 +216,10 @@ val audioTests: List<Pair<String, World.() -> Unit>> = listOf(
     "audio says what can't be played, and keeps at most 100" to {
         Listening(this).run {
             val broken = file("broken", 0.0).also { it.writeText("this is no sound") }
-            same("failed 4 This can't be played", ask { audio.file(it, Image(broken), "", "", how) })
+            same("failed 4 This can't be played", ask { audio.file(it, Image(broken), "", "", how, null) })
             same(State.Failed, now().state)
-            same("failed 4 This file can't be read", ask { audio.file(it, Image("/nowhere"), "", "", how) })
-            same("failed 4 A title has at most 128 characters", ask { audio.file(it, Image(broken), "é".repeat(129), "", how) })
+            same("failed 4 This file can't be read", ask { audio.file(it, Image("/nowhere"), "", "", how, null) })
+            same("failed 4 A title has at most 128 characters", ask { audio.file(it, Image(broken), "é".repeat(129), "", how, null) })
             val one = file("one", 1.0)
             plays(one, queue = 1)
             same("ok", adds(one))
@@ -267,7 +293,7 @@ val audioTests: List<Pair<String, World.() -> Unit>> = listOf(
         Listening(this).run {
             val one = file("one", 30.0)
             main { app.visibility(false) }
-            same("failed 2", ask { audio.file(it, Image(one), "", "", how) })
+            same("failed 2", ask { audio.file(it, Image(one), "", "", how, null) })
             main { app.visibility(true) }
             plays(one)
             main { app.visibility(false) }
@@ -280,6 +306,111 @@ val audioTests: List<Pair<String, World.() -> Unit>> = listOf(
             same(State.Playing, now().state, "it goes on")
             same("ok", pause())
             until(State.Idle)
+            until("the end of the service") { player() == null && service() == null }
+        }
+    },
+    "audio shows bounded artwork in its metadata" to {
+        Listening(this).run {
+            val cover = picture("cover.png", 1024, 1024)
+            plays(file("one", 30.0), "Arrival", "Lee", artwork = cover)
+            until("the notification") { player() != null }
+            val lock = player()!!.controller(world)
+            until("the artwork") { lock.metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) != null }
+            val meta = lock.metadata!!
+            val art = meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)!!
+            same(listOf(512, 512), listOf(art.width, art.height), "bounded artwork")
+            same(Uri.fromFile(cover).toString(), meta.getString(MediaMetadata.METADATA_KEY_ART_URI))
+            check(meta.getBitmap(MediaMetadata.METADATA_KEY_ART) != null) { "no METADATA_KEY_ART" }
+            // A file over the artwork limit is left out, without stopping playback.
+            val huge = File(app.context.cacheDir, "saved").resolve("huge.png").also { it.writeBytes(ByteArray(4 * 1024 * 1024 + 1)) }
+            plays(file("two", 30.0), "Second", artwork = huge)
+            until("the next track") { player()?.controller(world)?.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE) == "Second" }
+            val next = player()!!.controller(world).metadata!!
+            same(null, next.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART), "oversized artwork")
+            same(State.Playing, now().state)
+            same("ok", ask { audio.stop(it) })
+            until("the end of the service") { player() == null && service() == null }
+        }
+    },
+    "audio ducks for another app when asked, and comes back" to {
+        Listening(this).run {
+            val sounds = activity.getSystemService(AudioManager::class.java)
+            plays(file("one", 30.0), duck = true)
+            until("some sound") { now().state == State.Playing && now().at > 100 }
+            same(1.0f, Player.volume, "before ducking")
+            val other = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setOnAudioFocusChangeListener { }.build()
+            same(AudioManager.AUDIOFOCUS_REQUEST_GRANTED, sounds.requestAudioFocus(other))
+            until("the lower sound") { Player.volume == 0.2f }
+            same(State.Playing, now().state, "it goes on under another app")
+            sounds.abandonAudioFocusRequest(other)
+            until("the sound back") { Player.volume == 1.0f }
+            same(State.Playing, now().state)
+            // A call still pauses it, even with ducking.
+            val call = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setOnAudioFocusChangeListener { }.build()
+            same(AudioManager.AUDIOFOCUS_REQUEST_GRANTED, sounds.requestAudioFocus(call))
+            until(State.Paused)
+            sounds.abandonAudioFocusRequest(call)
+            same(1.0f, Player.volume, "paused sound level")
+            same("ok", resume())
+            until(State.Playing)
+            same(1.0f, Player.volume, "resumed sound level")
+            same("ok", ask { audio.stop(it) })
+            until("the end of the service") { player() == null && service() == null }
+        }
+    },
+    "audio plays again from a headset button after process death" to {
+        Listening(this).run {
+            val cover = picture("cover.png")
+            val one = file("one", 30.0)
+            val receivers = activity.packageManager.queryBroadcastReceivers(Intent(Intent.ACTION_MEDIA_BUTTON).setPackage(activity.packageName), 0)
+            check(receivers.any { it.activityInfo.name == MediaButtonReceiver::class.java.name && it.activityInfo.exported }) { "no exported MEDIA_BUTTON receiver" }
+            plays(one, "Arrival", "Lee", keep = true, artwork = cover)
+            until("the notification") { player() != null }
+            val saved = activity.getSharedPreferences("drip.audio", 0)
+            same("Arrival", saved.getString("title", null))
+            same(one.path, saved.getString("path", null))
+            // Android ends the process: the service and player are gone, only the saved track stays.
+            main {
+                AudioService.killForTest()
+                Player.forgetForTest()
+            }
+            until("the end of the service") { player() == null && service() == null }
+            same(State.Idle, now().state)
+            fun key(code: Int) = main {
+                MediaButtonReceiver().onReceive(
+                    activity,
+                    Intent(Intent.ACTION_MEDIA_BUTTON).putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_DOWN, code)),
+                )
+            }
+            key(KeyEvent.KEYCODE_MEDIA_PLAY)
+            until("sound again") { Player.item != null && now().state == State.Playing }
+            until("its notification") { player() != null }
+            val lock = player()!!.controller(world)
+            until("the saved track") { lock.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE) == "Arrival" }
+            same("Lee", lock.metadata!!.getString(MediaMetadata.METADATA_KEY_ARTIST))
+            check(lock.metadata!!.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) != null) { "artwork didn't return" }
+            key(KeyEvent.KEYCODE_MEDIA_PAUSE)
+            until(State.Paused)
+            key(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            until(State.Playing)
+            key(KeyEvent.KEYCODE_MEDIA_STOP)
+            until(State.Idle)
+            until("the end of the service") { player() == null && service() == null }
+            same(emptyMap<String, Any?>(), saved.all, "stop forgets the track")
+            key(KeyEvent.KEYCODE_MEDIA_PLAY)
+            SystemClock.sleep(500)
+            same(State.Idle, now().state, "a stopped track doesn't return")
+        }
+    },
+    "audio keeps no web address for the next media button" to {
+        Listening(this).run {
+            Web.answer = { Reply(200, tone(5.0)) }
+            same("ok", web("/one?token=s3cret", "Private", keep = true))
+            until("the notification") { player() != null }
+            same(emptyMap<String, Any?>(), activity.getSharedPreferences("drip.audio", 0).all, "web address kept")
+            val onDisk = File(activity.applicationInfo.dataDir, "shared_prefs/drip.audio.xml")
+            check(!onDisk.exists() || !onDisk.readText().contains("s3cret")) { "a web secret was written" }
+            same("ok", ask { audio.stop(it) })
             until("the end of the service") { player() == null && service() == null }
         }
     },
@@ -315,8 +446,10 @@ private const val SECOND = 192_000
 /** With so many bytes for each second, what the phone has at once is over after some seconds: four blocks, and up to 4 MB of a WAV file in Android's decoder. */
 private fun loud(seconds: Double) = tone(seconds, SECOND / 2)
 
-private fun Listening.web(path: String, title: String = "", patience: Long = 30000) = ask { audioWeb.play(it, "https://a.example.com$path", title, "", how, stream.copy(patience = patience)) }
-private fun Listening.webAdds(path: String) = ask { audioWeb.append(it, "https://a.example.com$path", "", "", stream) }
+private fun Listening.web(path: String, title: String = "", patience: Long = 30000, keep: Boolean = false, artwork: File? = null) = ask {
+    audioWeb.play(it, "https://a.example.com$path", title, "", how.copy(keep = keep), stream.copy(patience = patience), artwork?.let(::Image))
+}
+private fun Listening.webAdds(path: String) = ask { audioWeb.append(it, "https://a.example.com$path", "", "", stream, null) }
 
 val audioWebTests: List<Pair<String, World.() -> Unit>> = listOf(
     "audio from the web asks for a part at a time, and for the one that is needed" to {
@@ -388,9 +521,9 @@ val audioWebTests: List<Pair<String, World.() -> Unit>> = listOf(
         Listening(this).run {
             val sound = loud(12.0)
             val good = parts(sound)
-            same("failed 2", ask { audioWeb.play(it, "https://b.example.com/one", "", "", how, stream) }, "a server that isn't in needs")
-            same("failed 2", ask { audioWeb.append(it, "http://a.example.com/one", "", "", stream) }, "without a safe connection")
-            same("failed 4 This address can't be used", ask { audioWeb.play(it, "https://me:secret@a.example.com/one", "", "", how, stream) })
+            same("failed 2", ask { audioWeb.play(it, "https://b.example.com/one", "", "", how, stream, null) }, "a server that isn't in needs")
+            same("failed 2", ask { audioWeb.append(it, "http://a.example.com/one", "", "", stream, null) }, "without a safe connection")
+            same("failed 4 This address can't be used", ask { audioWeb.play(it, "https://me:secret@a.example.com/one", "", "", how, stream, null) })
             same("failed 4 This address can't be used", web("/" + "a".repeat(4096)))
             Web.answer = { Reply(404) }
             same("failed 4 The server has no sound here (404)", web("/one"))
@@ -406,7 +539,7 @@ val audioWebTests: List<Pair<String, World.() -> Unit>> = listOf(
             same("failed 4 The connection broke off", web("/one"))
             Web.answer = parts("this is no sound".toByteArray())
             same("failed 4 This can't be played", web("/one"))
-            same("failed 4 The connection to the server isn't safe", Listening(world, "wrong.example.com").run { ask { audioWeb.play(it, "https://wrong.example.com/one", "", "", how, stream) } })
+            same("failed 4 The connection to the server isn't safe", Listening(world, "wrong.example.com").run { ask { audioWeb.play(it, "https://wrong.example.com/one", "", "", how, stream, null) } })
             // Another file under the same address, in the middle.
             for (other in listOf<(Asked) -> Reply>(parts(sound, "\"two\""), parts(sound + sound), { Reply(200, sound) })) {
                 Web.answer = { (if (it.headers["range"]!!.startsWith("bytes=0-")) good else other)(it) }
@@ -484,17 +617,17 @@ val audioWebTests: List<Pair<String, World.() -> Unit>> = listOf(
                 Web.left += path
                 true
             }
-            val call = begin { audioWeb.play(it, "https://a.example.com/one", "", "", how, stream) }
+            val call = begin { audioWeb.play(it, "https://a.example.com/one", "", "", how, stream, null) }
             check(hangs.await(10, TimeUnit.SECONDS)) { "nobody asked" }
             same(State.Loading, now().state)
             onEngine { app.cancelled(call) }
             until(State.Idle)
             until("the phone to hang up") { "/one" in Web.left }
             // Another start does the same to the first, and tells it.
-            begin { audioWeb.play(it, "https://a.example.com/two", "", "", how, stream) }
+            begin { audioWeb.play(it, "https://a.example.com/two", "", "", how, stream, null) }
             until("the question") { now().state == State.Loading }
             val file = file("one", 5.0)
-            begin { audio.file(it, Image(file), "", "", how) }
+            begin { audio.file(it, Image(file), "", "", how, null) }
             same(listOf("failed 4 It was stopped", "ok"), listOf(next(), next()))
             same(State.Playing, now().state)
             Web.raw = null

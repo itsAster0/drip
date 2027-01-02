@@ -14,12 +14,12 @@ import plugin.audio.Position
 class AudioAnswer(private val app: App) : Audio {
     private val watcher: (Position) -> Unit = AudioEvents(app)::changed
 
-    override fun file(call: Tries<Unit>, file: Image, title: String, by: String, how: Playback) = call.main {
-        call.item(title, by, how.letters) { FileSource(file.path) }?.let { Player.start(app, it, call, how) }
+    override fun file(call: Tries<Unit>, file: Image, title: String, by: String, how: Playback, artwork: Image?) = call.main {
+        call.item(title, by, how.letters, artwork) { FileSource(file.path) }?.let { Player.start(app, it, call, how) }
     }
 
-    override fun append(call: Tries<Unit>, file: Image, title: String, by: String) = call.main {
-        call.item(title, by, Player.letters) { FileSource(file.path) }?.let { call.says(Player.append(it)) }
+    override fun append(call: Tries<Unit>, file: Image, title: String, by: String, artwork: Image?) = call.main {
+        call.item(title, by, Player.letters, artwork) { FileSource(file.path) }?.let { call.says(Player.append(it)) }
     }
 
     override fun pause(call: Tries<Unit>) = call.main { call.says(Player.pause()) }
@@ -42,14 +42,14 @@ class AudioAnswer(private val app: App) : Audio {
 
 internal fun Tries<Unit>.says(why: Error?) = if (why == null) done(Unit) else fail(why)
 
-/** Null after a failure that the script has heard of. */
-internal fun Tries<Unit>.item(title: String, by: String, letters: Long, source: () -> Source): Item? {
+/** Null after a failure that the script has heard of. A picture that is too large or can't be read is left out. */
+internal fun Tries<Unit>.item(title: String, by: String, letters: Long, artwork: Image?, source: () -> Source): Item? {
     if (listOf(title, by).any { it.codePointCount(0, it.length) > letters }) {
         fail(Error.Failed("A title has at most $letters characters"))
         return null
     }
     return try {
-        Item(source(), title, by)
+        Item(source(), title, by, Artwork.read(artwork))
     } catch (_: java.io.IOException) {
         fail(Error.Failed("This file can't be read"))
         null

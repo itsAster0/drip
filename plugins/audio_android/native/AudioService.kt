@@ -92,10 +92,17 @@ internal class AudioService : Service() {
         // Its place alone is nothing new in the notification.
         if (shown && says == told) return
         told = says
-        session.setMetadata(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, item.title.ifEmpty { app() })
+        val meta = MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, item.title.ifEmpty { app() })
             .putString(MediaMetadata.METADATA_KEY_ARTIST, item.by)
             // Without a length the phone shows no bar.
-            .putLong(MediaMetadata.METADATA_KEY_DURATION, now.length ?: -1).build())
+            .putLong(MediaMetadata.METADATA_KEY_DURATION, now.length ?: -1)
+        val artwork = item.artwork
+        if (artwork != null) {
+            meta.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, artwork.picture)
+            meta.putBitmap(MediaMetadata.METADATA_KEY_ART, artwork.picture)
+            meta.putString(MediaMetadata.METADATA_KEY_ART_URI, artwork.uri)
+        }
+        session.setMetadata(meta.build())
         val notification = notification(item)
         if (shown) {
             runCatching { news.notify(id, notification) }
@@ -132,12 +139,15 @@ internal class AudioService : Service() {
         news.createNotificationChannel(NotificationChannel(CHANNEL, app(), NotificationManager.IMPORTANCE_LOW))
         val toggle = if (Player.wanted) button(android.R.drawable.ic_media_pause, word("pause", "Pause"), TOGGLE)
         else button(android.R.drawable.ic_media_play, word("play", "Play"), TOGGLE)
-        return Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_media_play)
+        val builder = Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle(item.title.ifEmpty { app() }).setContentText(item.by.ifEmpty { null })
             .setContentIntent(opens()).setDeleteIntent(does(STOP)).setCategory(Notification.CATEGORY_TRANSPORT)
             .setVisibility(Notification.VISIBILITY_PUBLIC).setShowWhen(false).setOngoing(Player.wanted)
             .addAction(toggle).addAction(button(android.R.drawable.ic_menu_close_clear_cancel, word("stop", "Stop"), STOP))
-            .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1)).build()
+            .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1))
+        val artwork = item.artwork
+        if (artwork != null) builder.setLargeIcon(Icon.createWithBitmap(artwork.picture))
+        return builder.build()
     }
 
     private fun button(icon: Int, says: String, what: String) = Notification.Action.Builder(Icon.createWithResource(this, icon), says, does(what)).build()
@@ -189,8 +199,29 @@ internal class AudioService : Service() {
             }
         }
 
+        /** A button of a headset or Bluetooth with no service yet, after Android ended the app. */
+        fun beginFromButton(context: Context): Boolean {
+            if (one != null) return true
+            return try {
+                context.startForegroundService(Intent(context, AudioService::class.java))
+                true
+            } catch (_: IllegalStateException) {
+                false
+            } catch (_: SecurityException) {
+                false
+            }
+        }
+
         fun show() = one?.show()
 
         fun end() = one?.end()
+
+        /** Only tests: ends the service as if Android removed the process, keeping the saved track. */
+        fun killForTest() {
+            val old = one ?: return
+            one = null
+            runCatching { old.stopForeground(Service.STOP_FOREGROUND_REMOVE) }
+            old.stopSelf()
+        }
     }
 }
