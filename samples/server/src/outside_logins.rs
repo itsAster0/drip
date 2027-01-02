@@ -90,7 +90,7 @@ fn keep(cache: &Cache, key: String, actor: Option<Actor>, now: u64) {
     );
 }
 
-fn actor_from(map: &BTreeMap<String, Json>) -> Option<Actor> {
+pub(crate) fn actor_from(map: &BTreeMap<String, Json>) -> Option<Actor> {
     if map.len() != 4
         || !["name", "apps", "channels", "may"]
             .iter()

@@ -75,7 +75,7 @@ pub(crate) fn action_from_word(word: &str) -> Option<Vec<Action>> {
         .map(|(action, _)| vec![*action])
 }
 
-fn word_of(action: Action) -> &'static str {
+pub(crate) fn word_of(action: Action) -> &'static str {
     WORDS
         .iter()
         .find(|(it, _)| *it == action)

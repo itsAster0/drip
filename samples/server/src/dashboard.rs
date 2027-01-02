@@ -13,11 +13,13 @@ use std::time::Duration;
 use drip_engine::release::Name;
 use drip_engine::release::sha256;
 use drip_server_core::{
-    Actor, Builder, Context, Core, Query, Request, Response, Store, Trouble, View, is_app,
+    Actor, Builder, Context, Core, Json, Query, Request, Response, Store, Trouble, View, is_app,
 };
 
 use crate::counts::Counts;
-use crate::logins::Logins;
+use crate::logins::{Logins, word_of};
+use crate::outside;
+use crate::outside_logins;
 use crate::{Own, Setup};
 
 /// How many wrong logins wait at once, and for how long.
@@ -25,6 +27,8 @@ pub(crate) const TRIES: usize = 4;
 pub(crate) const WRONG: Duration = Duration::from_secs(1);
 /// The most bytes of a form.
 const MAX_FORM: usize = 8 << 10;
+/// The most bytes of one session file.
+const MAX_SESSION: usize = 8 << 10;
 /// How many releases and changes are on one page.
 pub(crate) const MANY: usize = 50;
 const FEW: usize = 10;
@@ -332,7 +336,13 @@ impl Dashboard {
         let Some(secret) = cookie_value(request) else {
             return Ok(None);
         };
-        session_for(&self.own, &self.logins, self.core.now(), &secret)
+        session_for(
+            &self.own,
+            &self.logins,
+            self.setup.has_outside_auth(),
+            self.core.now(),
+            &secret,
+        )
     }
 
     fn end_session(&self, secret: &str) -> io::Result<()> {
@@ -355,14 +365,60 @@ impl Dashboard {
         Ok(secret)
     }
 
+    fn begin_outside_session(&self, actor: &Actor) -> io::Result<String> {
+        let raw_name = actor
+            .name
+            .strip_prefix("outside:")
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "outside login name"))?;
+        let now = self.core.now();
+        self.forget_old(now)?;
+        let secret = crate::random()?;
+        let until = now.saturating_add(SESSION_SECS);
+        let map = BTreeMap::from([
+            ("name".to_string(), Json::Text(raw_name.to_string())),
+            (
+                "apps".to_string(),
+                Json::Array(actor.apps.iter().cloned().map(Json::Text).collect()),
+            ),
+            (
+                "channels".to_string(),
+                Json::Array(actor.channels.iter().cloned().map(Json::Text).collect()),
+            ),
+            (
+                "may".to_string(),
+                Json::Array(
+                    actor
+                        .actions
+                        .iter()
+                        .map(|it| Json::Text(word_of(*it).to_string()))
+                        .collect(),
+                ),
+            ),
+            ("until".to_string(), Json::Number(until)),
+        ]);
+        let bytes =
+            outside::json(map).map_err(|why| io::Error::new(io::ErrorKind::InvalidData, why))?;
+        if bytes.len() > MAX_SESSION {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the session is too large",
+            ));
+        }
+        let path = session_path(&secret);
+        if !self.own.create(&path, &bytes)? {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        Ok(secret)
+    }
+
     fn forget_old(&self, now: u64) -> io::Result<()> {
         for name in self.own.list("sessions")? {
             let path = format!("sessions/{name}");
-            let bytes = self.own.read(&path, 512)?;
+            let bytes = self.own.read(&path, MAX_SESSION)?;
             let keep = bytes
                 .as_deref()
                 .and_then(read_session)
-                .is_some_and(|(_, _, until)| now < until);
+                .is_some_and(|session| now < session.until());
             if !keep {
                 self.own.remove(&path)?;
             }
@@ -396,6 +452,13 @@ impl Dashboard {
             (Some(actor), Some(hash)) => match self.begin_session(&actor.name, &hash) {
                 Ok(secret) => Some((actor.name, secret)),
                 Err(why) => return self.storage_error(None, None, why),
+            },
+            _ if !login.is_empty() => match self.setup.outside_actor(login) {
+                Some(actor) => match self.begin_outside_session(&actor) {
+                    Ok(secret) => Some((actor.name, secret)),
+                    Err(why) => return self.storage_error(None, None, why),
+                },
+                None => None,
             },
             _ => None,
         };
@@ -547,27 +610,59 @@ fn cookie_for(secret: &str, lasts: u64) -> String {
     format!("{COOKIE}={secret}; Path=/; HttpOnly; SameSite=Strict; Max-Age={lasts}; Secure")
 }
 
+enum Session {
+    Local {
+        name: String,
+        hash: Name,
+        until: u64,
+    },
+    Outside {
+        actor: Actor,
+        until: u64,
+    },
+}
+
+impl Session {
+    fn until(&self) -> u64 {
+        match self {
+            Session::Local { until, .. } | Session::Outside { until, .. } => *until,
+        }
+    }
+}
+
 /// Reads the one session file for a cookie secret and returns who it belongs to.
 fn session_for(
     own: &Own,
     logins: &Logins,
+    outside_enabled: bool,
     now: u64,
     secret: &str,
 ) -> io::Result<Option<(Here, Actor)>> {
     if Name::read(secret).is_none() {
         return Ok(None);
     }
-    let Some(bytes) = own.read(&session_path(secret), 512)? else {
+    let Some(bytes) = own.read(&session_path(secret), MAX_SESSION)? else {
         return Ok(None);
     };
-    let Some((name, hash, until)) = read_session(&bytes) else {
+    let Some(session) = read_session(&bytes) else {
         return Ok(None);
     };
-    if now >= until {
+    if now >= session.until() {
         return Ok(None);
     }
-    let Some(actor) = logins.actor_by_hash(&name, &hash) else {
-        return Ok(None);
+    let (name, actor) = match session {
+        Session::Local { name, hash, .. } => {
+            let Some(actor) = logins.actor_by_hash(&name, &hash) else {
+                return Ok(None);
+            };
+            (name, actor)
+        }
+        Session::Outside { actor, .. } => {
+            if !outside_enabled {
+                return Ok(None);
+            }
+            (actor.name.clone(), actor)
+        }
     };
     Ok(Some((
         Here {
@@ -582,7 +677,17 @@ fn session_path(secret: &str) -> String {
     format!("sessions/{}", sha256(secret.as_bytes()))
 }
 
-fn read_session(bytes: &[u8]) -> Option<(String, Name, u64)> {
+fn read_session(bytes: &[u8]) -> Option<Session> {
+    if bytes.starts_with(b"{") {
+        let Json::Object(mut map) = Json::read(bytes)? else {
+            return None;
+        };
+        let Some(Json::Number(until)) = map.remove("until") else {
+            return None;
+        };
+        let actor = outside_logins::actor_from(&map)?;
+        return Some(Session::Outside { actor, until });
+    }
     let text = std::str::from_utf8(bytes).ok()?.strip_suffix('\n')?;
     let mut words = text.split(' ');
     let name = words.next()?.to_string();
@@ -591,7 +696,7 @@ fn read_session(bytes: &[u8]) -> Option<(String, Name, u64)> {
     if name.is_empty() || words.next().is_some() {
         return None;
     }
-    Some((name, hash, until))
+    Some(Session::Local { name, hash, until })
 }
 
 pub(crate) fn secure(response: &mut Response) {

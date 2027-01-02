@@ -1086,3 +1086,20 @@ fn f() {
 --- right
 state running = 0
 fn f() { wait(until: running == 0) }
+=== W12 A function made in a view is kept in outer state
+A function made inside a `view`, `screen` or `behavior` runs in that view's scope. If it pauses or uses the view's state and is stored in a `state` of the file or an outer scope, calling it after the view closes stops silently. A `fn` declared outside the view runs to completion.
+--- wrong
+state later: (() -> nil)? = nil
+screen Home() {
+  button("Save") {
+    later = () => { wait(1s) }
+  }
+}
+--- right
+state later: (() -> nil)? = nil
+fn work() { wait(1s) }
+screen Home() {
+  button("Save") {
+    later = work
+  }
+}
