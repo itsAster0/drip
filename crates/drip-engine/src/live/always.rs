@@ -178,6 +178,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 store: &mut self.store,
                 views: &mut self.views,
                 sources: Some(&mut self.sources),
+                stashed: &[],
                 task: Some(task),
                 lines: self.lines,
                 host: &mut self.host,
@@ -215,7 +216,18 @@ impl<I: Interpreter + Draws> Live<I> {
         self.pause(out, task, Wait::Until { since, seen });
     }
 
-    /// The one that waits longest of those that have something new to look at.
+    /// Priority for waking a task at `wait(until: ..)`:
+    /// `0` = non-source tasks, actively viewed sources, or fetches waited on by `get()`,
+    /// `1` = covered-screen source fetches,
+    /// `2` = background / unshown source fetches.
+    fn until_priority(&self, task: &Task) -> u8 {
+        match task.fetches {
+            None => 0,
+            Some((scope, fetch)) => self.fetch_priority(scope, fetch),
+        }
+    }
+
+    /// The highest-priority task (breaking ties by longest wait) among those that have something new to look at.
     pub(super) fn next_until(&self) -> Option<usize> {
         let changes = self.views.changes;
         let new = self
@@ -223,10 +235,12 @@ impl<I: Interpreter + Draws> Live<I> {
             .iter()
             .enumerate()
             .filter_map(|(at, t)| match t.wait {
-                Wait::Until { since, seen } if seen < changes => Some((since, at)),
+                Wait::Until { since, seen } if seen < changes => {
+                    Some((self.until_priority(t), since, at))
+                }
                 _ => None,
             });
-        new.min().map(|it| it.1)
+        new.min().map(|it| it.2)
     }
 
     pub(super) fn look_again(&mut self, out: &mut impl Outside, at: usize) {

@@ -1025,6 +1025,23 @@ impl<'a> Checker<'a> {
             return wrong(span);
         };
         let inputs = inputs.clone();
+        if self.ctx.listening
+            && let Some(found) = self.scope_source(id, name)
+        {
+            let before = self.ctx.listening;
+            self.ctx.listening = false;
+            let result = match found {
+                Some(source) => {
+                    self.call_decl(source, None, None, args, block, None, span, name.span)
+                }
+                None => {
+                    self.look_at(args, block);
+                    wrong(span)
+                }
+            };
+            self.ctx.listening = before;
+            return result;
+        }
         let (kind, result) = match name.text.as_str() {
             "open" => (ScopeCall::Open, Type::named(id, &[])),
             "close" => (ScopeCall::Close, Type::Nil),
@@ -1207,13 +1224,13 @@ impl<'a> Checker<'a> {
         };
         let (inner, private) = joined.as_ref().map_or((inner, private), |ty| (ty, true));
         let here = self.after_dot(&name.text, inner);
-        // A function in an open scope: `account.page(path)`.
+        // A function or parameterized source in an open scope: `account.page(path)`, `account.folder("inbox")`.
         let in_scope = match inner {
             Type::Named(scope, _) if matches!(self.nodes[*scope], Node::Scope(_)) => {
                 (0..self.nodes.len()).find(|&id| {
                     self.decls[id].scope == Some(*scope)
                         && self.decls[id].name == name.text
-                        && matches!(self.nodes[id], Node::Fn(_))
+                        && matches!(self.nodes[id], Node::Fn(_) | Node::Source(_))
                         && (self.decls[id].public || self.decls[id].file == self.home())
                 })
             }
@@ -2839,10 +2856,25 @@ impl<'a> Checker<'a> {
         }
         let (inputs, result) = match &subject.ty {
             Type::Fn(inputs, result) => (inputs.clone(), (**result).clone()),
-            Type::Named(_, of) => (
-                [].into(),
-                Type::OrError(Rc::new(of[0].clone()), self.known.error),
-            ),
+            Type::Named(_, of) => {
+                let source_inputs = match &subject.kind {
+                    ExprKind::Source { of: id, inputs, .. }
+                        if !inputs.is_empty() && inputs.iter().all(Option::is_none) =>
+                    {
+                        match &self.decls[*id].kind {
+                            DeclKind::Source { inputs, .. } => {
+                                inputs.iter().map(|it| it.ty.clone()).collect()
+                            }
+                            _ => [].into(),
+                        }
+                    }
+                    _ => [].into(),
+                };
+                (
+                    source_inputs,
+                    Type::OrError(Rc::new(of[0].clone()), self.known.error),
+                )
+            }
             _ => return wrong(span),
         };
         if let ExprKind::Fn(Target::Decl(id)) = &subject.kind

@@ -1014,6 +1014,26 @@ impl Store {
         }
     }
 
+    /// Removes a closed `saved source` answer whose `keep for` window has elapsed while its scope stayed closed.
+    pub fn expire_closed(&mut self, answer_key: &[u8]) {
+        if self.open.values().any(|open| open.key == answer_key) {
+            return;
+        }
+        let keys: [Vec<u8>; 5] = [
+            answer_key.to_vec(),
+            super::room::state_of(answer_key, " updated").to_vec(),
+            super::room::state_of(answer_key, " old").to_vec(),
+            time_of_use(answer_key).to_vec(),
+            unsure(answer_key).to_vec(),
+        ];
+        self.unsure.retain(|it| it.0.as_slice() != answer_key);
+        self.left_source.remove(answer_key);
+        for key in keys {
+            self.changes.retain(|k, _| !k.starts_with(&key));
+            remove(&self.saved, &key, &mut self.changes);
+        }
+    }
+
     /// What another release kept elsewhere or not sealed is written by itself. So it's done whatever happens to the event.
     fn move_all(&mut self) {
         let mut changes = Changes::new();

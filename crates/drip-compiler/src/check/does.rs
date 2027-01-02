@@ -607,7 +607,24 @@ impl<'t> Scan<'_, '_, 't> {
     fn on(&mut self, event: &'t Event, body: &'t Block) {
         let mut place = Place::Event;
         if let Event::Value(value) = event {
-            self.value(value, Place::Wait);
+            if let ExprKind::Call(call) = &value.kind
+                && let Target::Decl(id) = call.to
+                && self.c.decls[id].file == self.c.language
+                && self.c.decls[id].name == "changed"
+                && let Some(Some(Expr {
+                    kind: ExprKind::Source { scope, inputs, .. },
+                    ..
+                })) = call.inputs.first()
+            {
+                if let Some(scope) = scope {
+                    self.value(scope, Place::Wait);
+                }
+                for input in inputs.iter().flatten() {
+                    self.value(input, Place::Wait);
+                }
+            } else {
+                self.value(value, Place::Wait);
+            }
             if matches!(&value.kind, ExprKind::Call(Call { to: Target::Decl(id), .. }) if *id == self.c.known.change)
             {
                 place = Place::OnChange;

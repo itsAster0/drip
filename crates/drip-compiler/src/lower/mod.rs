@@ -173,6 +173,10 @@ pub(crate) enum Hidden {
     Last(Id),
     /// One of the states of a source.
     Source(Id, Own),
+    /// Catch-all answer function for a parameterized source, in its enclosing scope.
+    SourceAnswer(Id),
+    /// Version counter for the catch-all answer of a parameterized source.
+    SourceAnswerVer(Id),
     /// What changed in a source since this `on` ran.
     Changes(Id),
     /// In a test, how often something was asked.
@@ -595,6 +599,8 @@ pub(crate) struct Lower<'t> {
     smalls: HashMap<Id, usize>,
     /// Functions that a test answers or counts.
     answered: HashSet<Id>,
+    /// Parameterized sources that have a catch-all `answer(source, ..)` (value = all answers are pure).
+    source_answers: HashMap<Id, bool>,
     /// What each function does that a view could keep the answer of.
     works: HashMap<Id, kept::Work>,
     /// The numbers of what each view draws.
@@ -688,6 +694,7 @@ fn lower_with<'t>(
     }
     let mut lower = Lower::of(app, &seeds, has, has_asset, has_cap, skip);
     lower.test = test;
+    lower.find_source_answers(roots);
     if lower.test {
         lower.find_answered(roots);
         // `calls.rs` reports `NOT_YET` when a test answers a `made by` function, and `test answer`
@@ -700,7 +707,7 @@ fn lower_with<'t>(
             .decls
             .iter()
             .any(|decl| matches!(decl.kind, DeclKind::StandIn { .. }));
-        if answers_made || has_stand_in {
+        if answers_made || has_stand_in || !lower.source_answers.is_empty() {
             lower.skip = None;
         }
     }
@@ -903,6 +910,7 @@ impl<'t> Lower<'t> {
             has_cap,
             smalls: HashMap::new(),
             answered: HashSet::new(),
+            source_answers: HashMap::new(),
             works: HashMap::new(),
             sites: HashMap::new(),
             drawn: HashMap::new(),

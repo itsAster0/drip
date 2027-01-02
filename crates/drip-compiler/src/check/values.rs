@@ -1108,7 +1108,16 @@ impl<'a> Checker<'a> {
                 span,
             ),
             Node::Source(it) => {
+                let ty = self.value_type(id);
                 if !it.inputs.is_empty() {
+                    if self.ctx.asked {
+                        let kind = ExprKind::Source {
+                            of: id,
+                            scope,
+                            inputs: it.inputs.iter().map(|_| None).collect(),
+                        };
+                        return expr(kind, Type::named(self.known.source, &[ty]), span);
+                    }
                     let names: Vec<_> = it.inputs.iter().map(|input| &*input.name.text).collect();
                     self.error(
                         "E020",
@@ -1121,7 +1130,6 @@ impl<'a> Checker<'a> {
                     );
                     return wrong(span);
                 }
-                let ty = self.value_type(id);
                 let kind = ExprKind::Source {
                     of: id,
                     scope,
@@ -1591,6 +1599,20 @@ impl<'a> Checker<'a> {
                 let ty = Type::maybe(Type::named(id, &[]));
                 expr(ExprKind::Current(id), ty, span)
             }
+            Node::Scope(_) if self.ctx.listening => match self.scope_source(id, name) {
+                Some(Some(source)) => self.decl(source, None, span, None),
+                Some(None) => wrong(span),
+                None => {
+                    let shown = self.path_of(id);
+                    self.error(
+                        "E008",
+                        name.span,
+                        format!("`{shown}` has no `{}`", name.text),
+                        format!("write `{shown}.current` for the one that is open"),
+                    );
+                    wrong(span)
+                }
+            },
             Node::Effect(_) => {
                 let Some(at) = self.effect_part(id, name) else {
                     return wrong(span);
@@ -1806,6 +1828,37 @@ impl<'a> Checker<'a> {
             return None;
         }
         Some(self.decl(id, Some(Box::new(of)), span, None))
+    }
+
+    /// Looks up a source declared inside `scope` for `on Scope.source.changed`.
+    /// Returns `None` if no source has that name, `Some(None)` if it exists but is private, or `Some(Some(id))`.
+    pub(super) fn scope_source(&mut self, scope: Id, name: &tree::Name) -> Option<Option<Id>> {
+        let id = self
+            .members
+            .get(&scope)
+            .into_iter()
+            .flatten()
+            .copied()
+            .find(|&id| {
+                self.decls[id].name == name.text && matches!(self.nodes[id], Node::Source(_))
+            })?;
+        self.mark(name.span, || Means::Decl(id));
+        if self.decls[id].file != self.home() && !self.decls[id].public {
+            let (file, place) = (self.decls[id].file, self.decls[id].span);
+            let shown = self.path_of(scope);
+            self.error(
+                "E004",
+                name.span,
+                format!("`{}` of `{shown}` is private to its file", name.text),
+                format!(
+                    "write `pub` before it in `{}.drip`, if others may read it",
+                    self.files[file].name
+                ),
+            )
+            .note(file, place, "it's declared here");
+            return Some(None);
+        }
+        Some(Some(id))
     }
 
     fn field_type(&self, id: Id, field: &Input, types: &[Type]) -> Type {

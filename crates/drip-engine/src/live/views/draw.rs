@@ -2266,6 +2266,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 store: &mut self.store,
                 views: &mut self.views,
                 sources: None,
+                stashed: &[],
                 task: Some(&mut task),
                 lines: self.lines,
                 host: &mut self.host,

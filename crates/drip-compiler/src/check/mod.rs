@@ -224,6 +224,8 @@ pub(crate) struct Ctx {
     pub filling: bool,
     /// Right in `answer(..)` or `calls(..)`, where a function is only named.
     pub asked: bool,
+    /// Inside the target of `on x.changed`, where a scoped source may be named as `Scope.source`.
+    pub listening: bool,
     /// The whole right side of the source that this is in.
     pub fetch: Option<Span>,
     /// The `err` of the `else err { }` that this is in.

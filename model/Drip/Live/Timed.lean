@@ -269,6 +269,22 @@ def look (t : Touch) : Timed × List Out :=
 def byHand : List Nat := ((a.engine.control.scopes.filter (·.live)).filter fun s =>
   a.sources.any fun x => x.kind = s.kind && a.engine.num s.num x.updated < 0).map (·.num)
 
+/-- Priority for looking after a touched source: shown or waited on by `get()` first, then covered, then background. -/
+def touchPriority (t : Touch) : Nat :=
+  let seen := (a.place t.scope t.name).seen
+  if seen = .now || (a.engine.control.tasks.any fun task => task.fetches t.scope t.name && a.engine.control.waited task) then 0
+  else if seen = .covered then 1
+  else 2
+
+def nextTouch : Option (Touch × List Touch) :=
+  match a.touched.find? (fun t => a.touchPriority t = 0) with
+  | some t => some (t, a.touched.erase t)
+  | none => match a.touched.find? (fun t => a.touchPriority t = 1) with
+    | some t => some (t, a.touched.erase t)
+    | none => match a.touched with
+      | t :: rest => some (t, rest)
+      | [] => none
+
 /-! ## What the engine does until all wait -/
 
 /-- What comes next, or nothing when everything waits for the outside -/
@@ -279,9 +295,9 @@ def turn : Option (Timed × List Out) :=
     | some t => some (a.step (.wake t.id))
     | none => match a.queue.find? k.canStart with
       | some q => some ({ a with queue := a.queue.erase q }.step (.on q.1 q.2))
-      | none => match a.touched with
-        | t :: rest => some ({ a with touched := rest }.look t)
-        | [] =>
+      | none => match a.nextTouch with
+        | some (t, rest) => some ({ a with touched := rest }.look t)
+        | none =>
           if a.crowded then
             let (b, outs) := { a with crowded := false }.step (.forget kept a.byHand)
             some ({ b with places := b.places.filter fun p => b.engine.control.isLive p.scope }, outs)

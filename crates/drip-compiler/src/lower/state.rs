@@ -547,6 +547,8 @@ impl<'t> Lower<'t> {
                 _ => Type::Nil,
             },
             Hidden::Source(id, own) => self.source_state(*id, *own).0,
+            Hidden::SourceAnswer(id) => Type::maybe(self.source_answer_type(*id)),
+            Hidden::SourceAnswerVer(_) => Type::Int,
             Hidden::Changes(on) => self.changes_type(*on),
             Hidden::Count(_) | Hidden::Late(_) => Type::Int,
             Hidden::Event => Type::Fn([].into(), Type::Nil.into()),
@@ -590,6 +592,14 @@ impl<'t> Lower<'t> {
                 let (_, name, scope, _) = self.source_state(*id, *own);
                 (name, scope)
             }
+            Hidden::SourceAnswer(id) => (
+                format!("{} answer", self.types.path(*id)),
+                self.app.decls[*id].scope,
+            ),
+            Hidden::SourceAnswerVer(id) => (
+                format!("{} answer ver", self.types.path(*id)),
+                self.app.decls[*id].scope,
+            ),
             Hidden::Late(asked) => (format!("time for {}", self.asked_name(asked)), None),
             Hidden::Event => ("event".into(), None),
             Hidden::Begun => ("begun".into(), None),
@@ -692,7 +702,11 @@ impl<'t> Lower<'t> {
         let ty = self.types.stored(&self.state_type(state));
         match state {
             Hidden::Source(decl, own) => return self.source_first(id, *decl, *own),
-            Hidden::Own(decl) | Hidden::Last(decl) | Hidden::Changes(decl) => {
+            Hidden::Own(decl)
+            | Hidden::Last(decl)
+            | Hidden::Changes(decl)
+            | Hidden::SourceAnswer(decl)
+            | Hidden::SourceAnswerVer(decl) => {
                 self.start_decl(id, *decl, &[]);
             }
             Hidden::View(view, ..) | Hidden::Watched(view, ..) | Hidden::Kept(view, ..) => {

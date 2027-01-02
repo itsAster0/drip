@@ -372,6 +372,8 @@ struct Here<'a> {
     views: &'a mut Views,
     /// Nothing for first values and cleanup.
     sources: Option<&'a mut Sources>,
+    /// Staged `keep for` values restored into a reopening scope.
+    stashed: &'a [(u64, u32, Kept)],
     /// The one that runs. First values and cleanup belong to none, and change nothing.
     task: Option<&'a mut Task>,
     lines: Lines,
@@ -495,7 +497,13 @@ impl Engine for Here<'_> {
     }
 
     fn saved(&self, scope: u64, first: u32) -> Option<&Kept> {
-        self.store.as_ref()?.fetched(scope, first)
+        if let Some(kept) = self.store.as_ref().and_then(|s| s.fetched(scope, first)) {
+            return Some(kept);
+        }
+        self.stashed
+            .iter()
+            .find(|(s, f, _)| (*s, *f) == (scope, first))
+            .map(|(_, _, kept)| kept)
     }
 
     fn rows(&self, each: &mut dyn FnMut(Row)) {
@@ -723,10 +731,11 @@ impl<I: Interpreter + Draws> Live<I> {
         self.settle(out);
     }
 
-    /// Under pressure, release only decoded answers with a saved copy. Check again after each batch.
+    /// Under pressure, release only decoded answers with a saved copy, and drop in-memory closed-scope caches.
     pub fn release_idle(&mut self, out: &mut impl Outside) -> bool {
+        let dropped = self.sources.clear_stashed();
         if !self.close_idle(out, 0, true) {
-            return false;
+            return dropped;
         }
         self.settle(out);
         true
@@ -756,7 +765,7 @@ impl<I: Interpreter + Draws> Live<I> {
             self.scopes.0[at].stage = Stage::Closing;
         }
         if let Some(first) = idle.iter().map(|&(_, at)| at).min() {
-            self.close_marked(out, first);
+            self.close_marked(out, first, false);
         }
         !idle.is_empty()
     }
@@ -961,6 +970,7 @@ impl<I: Interpreter + Draws> Live<I> {
     /// Does some cleanup, and says whether there is more to do. Call it when nothing else is. It also makes room for `saved` values, so
     /// that no event has to do that.
     pub fn clean(&mut self, work: usize) -> bool {
+        self.sources.prune_stashed(self.sources.now);
         let engine = &here(
             &self.scopes,
             &mut self.notes,
@@ -990,6 +1000,7 @@ impl<I: Interpreter + Draws> Live<I> {
 
     /// The phone is short of space, so everything in the cache goes. The app still has what it uses now.
     pub fn clear_cache(&mut self) {
+        self.sources.clear_stashed();
         if let Some(store) = &mut self.store {
             store.clear_cache();
         }
@@ -1112,6 +1123,7 @@ fn here<'a>(
         store,
         views,
         sources: None,
+        stashed: &[],
         task: None,
         lines,
         host,
@@ -1365,6 +1377,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 store: &mut self.store,
                 views: &mut self.views,
                 sources: Some(&mut self.sources),
+                stashed: &[],
                 task: Some(task),
                 lines: self.lines,
                 host: &mut self.host,
@@ -1854,16 +1867,21 @@ impl<I: Interpreter + Draws> Live<I> {
             store.open(scope, parent, kind, &key);
         }
         self.fetch(out, scope);
-        let engine = &mut here(
-            &self.scopes,
-            &mut self.notes,
-            &mut self.store,
-            &mut self.views,
-            self.lines,
-            &mut self.host,
-            Some(out),
-        );
+        self.stage_stashed(scope, parent, kind, key);
+        let engine = &mut Here {
+            scopes: &self.scopes,
+            notes: &mut self.notes,
+            store: &mut self.store,
+            views: &mut self.views,
+            sources: None,
+            stashed: &self.sources.pending,
+            task: None,
+            lines: self.lines,
+            host: &mut self.host,
+            out: Some(out),
+        };
         let good = self.vm.open(scope, parent, kind, key, engine);
+        self.finish_staged(scope, good);
         if good {
             self.sync_mirrors(scope, kind);
         }
@@ -1952,29 +1970,44 @@ impl<I: Interpreter + Draws> Live<I> {
 
     /// Closes an open scope with everything inside it, and stops what waits there. Its state stays for the running task.
     fn close(&mut self, out: &mut impl Outside, scope: u64) {
+        self.close_with_stash(out, scope, true);
+    }
+
+    fn close_with_stash(&mut self, out: &mut impl Outside, scope: u64, stash: bool) {
         let open = |s: &Scope| s.number == scope && s.stage == Stage::Open;
         if let Some(at) = self.scopes.0.iter().position(open) {
             self.scopes.0[at].stage = Stage::Closing;
-            self.close_marked(out, at);
+            self.close_marked(out, at, stash);
             self.changed = true;
         }
     }
 
     /// Removes all that is saved for this key, also inside other scopes there. The scope closes first when it's open.
     fn forget_saved(&mut self, out: &mut impl Outside, parent: u64, kind: u32, key: u64) {
+        self.forget_stashed(parent, kind, key);
         if let Some(store) = &mut self.store {
             store.forget(parent, kind, &self.vm.key_values(key));
         }
         if let Some(scope) = self.find(parent, kind, key) {
-            self.close(out, scope);
+            self.close_with_stash(out, scope, false);
         }
     }
 
     /// Closes what is `Closing`, of which this is the first.
-    fn close_marked(&mut self, out: &mut impl Outside, at: usize) {
+    fn close_marked(&mut self, out: &mut impl Outside, at: usize, stash: bool) {
         self.scopes.mark(at);
         self.stop(out, |live, t| !live.can_wait(t));
         self.drop_queued();
+        if stash {
+            let closing: Vec<(u64, u32)> = self.scopes.0[at..]
+                .iter()
+                .filter(|s| s.stage == Stage::Closing)
+                .map(|s| (s.number, s.kind))
+                .collect();
+            for (number, kind) in closing {
+                self.stash_scope(number, kind);
+            }
+        }
         for s in &mut self.scopes.0[at..] {
             if s.stage == Stage::Closing {
                 s.stage = Stage::Closed;
@@ -2021,7 +2054,7 @@ impl<I: Interpreter + Draws> Live<I> {
                         .any(|v| v.kinds.iter().any(|k| k.kind == kind));
                 if stage == Stage::Open && !known {
                     self.scopes.0[at].stage = Stage::Closing;
-                    self.close_marked(out, at);
+                    self.close_marked(out, at, false);
                 }
             }
         }
