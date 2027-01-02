@@ -74,8 +74,9 @@ A bucket needs `bucket.key` with `<id>:<secret>` (mode 0600) and must refuse to 
 conditional create; each start tests this. Keep `apps/`, `own/`, counts and sessions private, and
 only `files/`, `patches/` and app folders for phones.
 `tools/server/Dockerfile` builds the container. `tools/server/begin` reads `DRIP_BUCKET`,
-`DRIP_REGION`, `DRIP_BUCKET_KEY`, `DRIP_LOGINS`, `DRIP_SETTINGS` and `PORT` (8087 by default) to
-make the folder and run it.
+`DRIP_REGION`, `DRIP_BUCKET_KEY`, `DRIP_LOGINS`, `DRIP_SETTINGS`, `DRIP_OUTSIDE_KEY` and `PORT`
+(8087 by default) to make the folder and run it. `DRIP_OUTSIDE_KEY` is 64 hex digits, upper or
+lower case, and is written as 32 bytes to `outside.key` (mode 0600).
 
 ## Add or leave out a part
 `samples/server/src/main.rs` lists the parts. Remove one to leave out its routes and jobs; the

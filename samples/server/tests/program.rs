@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -577,4 +578,113 @@ fn the_program_keeps_secrets_out_of_its_output_and_errors() {
     );
     child.kill().unwrap();
     child.wait().unwrap();
+}
+
+fn run_begin(home: &Path, bin: &Path, outside: Option<&str>) -> std::process::Output {
+    let mut command = Command::new("/bin/sh");
+    command
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/server/begin"))
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("DRIP_BUCKET", "https://releases.example.com")
+        .env("DRIP_BUCKET_KEY", "id:secret")
+        .env("DRIP_LOGINS", "")
+        .env("DRIP_SETTINGS", "");
+    if let Some(key) = outside {
+        command.env("DRIP_OUTSIDE_KEY", key);
+    }
+    command.output().unwrap()
+}
+
+#[test]
+fn begin_writes_the_outside_key_from_hex_and_checks_it() {
+    const FAKE: &str = r#"#!/bin/sh
+{
+  printf 'args %s\n' "$*"
+  if [ "${DRIP_OUTSIDE_KEY+set}" = set ]; then
+    printf 'DRIP_OUTSIDE_KEY is set\n'
+  else
+    printf 'DRIP_OUTSIDE_KEY is unset\n'
+  fi
+} > "$HOME/begin-ran"
+"#;
+    let temp = temp("begin");
+    let bin = temp.0.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let fake = bin.join("drip-server");
+    std::fs::write(&fake, FAKE).unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let run = |name: &str, outside: Option<&str>| {
+        let home = temp.0.join(name);
+        std::fs::create_dir_all(&home).unwrap();
+        let output = run_begin(&home, &bin, outside);
+        (home, output)
+    };
+
+    let raw: Vec<u8> = (0..32u8).collect();
+    let lower: String = raw.iter().map(|it| format!("{it:02x}")).collect();
+    let (home, out) = run("lower", Some(&format!("{lower} \n")));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let key_path = home.join("server/outside.key");
+    assert_eq!(std::fs::read(&key_path).unwrap(), raw);
+    let mode = std::fs::metadata(&key_path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600, "{mode:o}");
+    let ran = std::fs::read_to_string(home.join("begin-ran")).unwrap();
+    assert!(ran.contains("DRIP_OUTSIDE_KEY is unset"), "{ran}");
+    assert!(
+        ran.contains(&format!("run {}", home.join("server").display())),
+        "{ran}"
+    );
+
+    let (home, out) = run("upper", Some(&lower.to_uppercase()));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(std::fs::read(home.join("server/outside.key")).unwrap(), raw);
+
+    let short = &lower[..62];
+    let (home, out) = run("short", Some(short));
+    assert!(!out.status.success());
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("64 hexadecimal digits"), "{said}");
+    assert!(!said.contains(short), "{said}");
+    assert!(!home.join("server/outside.key").exists());
+    assert!(!home.join("begin-ran").exists());
+
+    let wrong = format!("{}z{}", "0".repeat(31), "0".repeat(32));
+    let (home, out) = run("non-hex", Some(&wrong));
+    assert!(!out.status.success());
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("64 hexadecimal digits"), "{said}");
+    assert!(!said.contains(&wrong), "{said}");
+    assert!(!home.join("server/outside.key").exists());
+    assert!(!home.join("begin-ran").exists());
+
+    let (home, out) = run("unset", None);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!home.join("server/outside.key").exists());
+    assert!(
+        std::fs::read_to_string(home.join("begin-ran"))
+            .unwrap()
+            .contains("DRIP_OUTSIDE_KEY is unset")
+    );
+
+    let (home, out) = run("empty", Some(""));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!home.join("server/outside.key").exists());
 }

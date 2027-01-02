@@ -121,6 +121,7 @@ go first and never ask. Names from outside get the mark `outside:` before them. 
 which channels a phone may have. All three read only addresses from the settings file: `https://`, or `http://`
 to this computer. `outside-secret <folder>` shows the shared 32-byte secret (also in `outside.key`, mode 0600).
 To make a new secret, delete `outside.key`, start the server again (or run `outside-secret`), and put the new one into the backend.
+In the container, `DRIP_OUTSIDE_KEY` with the 64 hex digits writes that secret to `outside.key` at start.
 
 ```text
 webhook https://backend.example.com/drip/events
