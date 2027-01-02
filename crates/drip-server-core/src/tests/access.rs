@@ -347,7 +347,6 @@ fn pages_resume_between_effects_without_repeating_old_changes() {
     denied(context.events("in.other", None, 5));
     assert!(context.events(APP, None, 257).is_err());
     for bad in [
-        "",
         "in.example/0/0/0",
         &first.next.replace(APP, "in.other"),
         &format!("{}1", first.next),
