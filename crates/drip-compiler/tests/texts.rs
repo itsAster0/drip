@@ -2152,3 +2152,110 @@ fn main() -> [text]! {
         r#"["Monday", "Sun", "true", "2024-02-29", "2024-03-03", "3", "-3", "0", "Mon"]"#
     );
 }
+
+#[test]
+fn a_date_span_says_each_part_once() {
+    let source = r#"
+fn main() -> [text]! {
+  let day = "2026-12-24".date() else fail
+  let same = "2026-12-24".date() else fail
+  let week = "2026-12-27".date() else fail
+  let month = "2026-01-03".date() else fail
+  let year = "2027-01-03".date() else fail
+  let friday = "2024-03-01".date() else fail
+  let sunday = "2024-03-03".date() else fail
+  return [day.show_to(same), day.show_to(week), day.show_to(week, .Long),
+    day.show_to(month), day.show_to(month, .Long), day.show_to(year), day.show_to(year, .Long),
+    friday.show_to(sunday, .Weekday), day.show_to(day, .Weekday)]
+}
+"#;
+    assert_eq!(
+        run(source, &[]),
+        r#"["24 Dec 2026", "24–27 Dec 2026", "24–27 December 2026", "24 Dec – 3 Jan 2026", "24 December – 3 January 2026", "24 Dec 2026 – 3 Jan 2027", "24 December 2026 – 3 January 2027", "Friday – Sunday", "Thursday"]"#
+    );
+}
+
+const SPAN_SCREEN: &str = r#"
+fn parsed(of: text) -> date {
+  let day = of.date() else err { return Clock.epoch().date(in: Clock.zone()) }
+  return day
+}
+screen Span() {
+  let day = parsed("2026-12-24")
+  let week = parsed("2026-12-27")
+  let month = parsed("2026-01-03")
+  let year = parsed("2027-01-03")
+  text(day.show_to(day))
+  text(day.show_to(week))
+  text(day.show_to(week, .Long))
+  text(day.show_to(month))
+  text(day.show_to(month, .Long))
+  text(day.show_to(year))
+  text(day.show_to(year, .Long))
+}
+fn main() { go(Span()) }
+"#;
+
+fn dated(short: &str, long: &str) -> String {
+    let base = german();
+    let mut parts: Vec<String> = base.split('|').map(str::to_string).collect();
+    parts[7] = short.to_string();
+    parts[8] = long.to_string();
+    parts.join("|")
+}
+
+#[test]
+fn date_spans_follow_the_order_of_the_phone() {
+    let texts = [("de", ""), ("hi", "")];
+    let mut phone = Phone::new(SPAN_SCREEN, &texts, &["de"]);
+    // Day, month, year.
+    phone.writes = vec![("de", dated("dd.MM.y", "d. MMMM y"))];
+    phone.picked = "de".to_string();
+    phone.active();
+    phone.draw();
+    for text in [
+        "24.12.2026",
+        "24–27.12.2026",
+        "24–27. Dezember 2026",
+        "24.12 – 03.01.2026",
+        "24. Dezember – 3. Januar 2026",
+        "24.12.2026 – 03.01.2027",
+        "24. Dezember 2026 – 3. Januar 2027",
+    ] {
+        assert!(phone.has(text), "{text} in {}", phone.window.screen);
+    }
+
+    // Month, day, year.
+    phone.writes = vec![("de", dated("MMM d, y", "MMMM d, y"))];
+    phone.picked = "de".to_string();
+    phone.active();
+    phone.draw();
+    for text in [
+        "Dez. 24, 2026",
+        "Dez. 24–27, 2026",
+        "Dezember 24–27, 2026",
+        "Dez. 24 – Jan. 3, 2026",
+        "Dezember 24 – Januar 3, 2026",
+        "Dez. 24, 2026 – Jan. 3, 2027",
+        "Dezember 24, 2026 – Januar 3, 2027",
+    ] {
+        assert!(phone.has(text), "{text} in {}", phone.window.screen);
+    }
+
+    // Year, month, day.
+    phone.writes = vec![("de", dated("y MMM d", "y MMMM d"))];
+    phone.picked = "de".to_string();
+    phone.active();
+    phone.draw();
+    for text in [
+        "2026 Dez. 24",
+        "2026 Dez. 24–27",
+        "2026 Dezember 24–27",
+        "2026 Dez. 24 – Jan. 3",
+        "2026 Dezember 24 – Januar 3",
+        "2026 Dez. 24 – 2027 Jan. 3",
+        "2026 Dezember 24 – 2027 Januar 3",
+    ] {
+        assert!(phone.has(text), "{text} in {}", phone.window.screen);
+    }
+}

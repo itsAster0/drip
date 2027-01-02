@@ -118,6 +118,12 @@ fn rule(language: &str) -> Option<Rule> {
     good.then(|| own(language).or_else(|| own(first)))?
 }
 
+/// The form names of a language, in the order that its rule picks them, such as `["one", "other"]`. Nothing when it is no other language.
+pub fn form_names(language: &str) -> Option<Vec<&'static str>> {
+    let (_, forms) = rule(language).filter(|_| language != ORIGINAL)?;
+    Some(forms.iter().map(|it| it.trim_end_matches('!')).collect())
+}
+
 /// The function that picks between `one:` and the text itself.
 pub(crate) const ORIGINAL_RULE: &str = "form_one";
 pub(crate) const ORIGINAL_FORMS: &[&str] = &["one!", "other"];

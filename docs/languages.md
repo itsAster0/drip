@@ -46,6 +46,12 @@ Leave
 - A missing translation stops nothing and shows the original. So does an empty one, `=`. One that nothing uses any more does no harm.
 - **`drip texts app.drip`** adds the missing ones at the end of each file, with an empty line for every form of the language, and names those that
   nothing uses any more. It changes and deletes nothing that is there. `drip texts app.drip hi` begins a new file.
+- **Translator files:** `drip texts app.drip hi --export po` (or `--export json`) writes the file of that language to the screen, and
+  `drip texts app.drip hi --import hi.po` reads it back. Without a language, one file in `texts` is taken and an imported file is named
+  by its file name or its `Language:` header. PO maps `about` to `msgctxt`, the original to `msgid`, and forms to `msgid_plural` and
+  `msgstr[n]`, with a `#. forms: ..` comment that keeps their names. JSON is one flat object with the original (and `\nabout ..` when
+  there is one) as key, and a text or an object of form names as value. Importing updates translations and adds new texts, keeps every
+  other line of the `.txt` file, and refuses a damaged file before changing anything.
 - **Forms go by the rules of Unicode (CLDR 46)**, for whole numbers. French, Spanish, Italian, Portuguese and Catalan have a form of
   their own for exactly a million, "1 million de fichiers". Nobody is asked for that one, and it gets `other`.
 - **Translations come over the air**, because they are part of the release. A change of one is a change of code, signed and undone in the same way.
@@ -102,6 +108,7 @@ digits after `.`, and works everywhere including in a `worker fn`. Writing for p
 | `mark.show()`, `mark.show(digits: 2)`, for 8.5 | `8.5`, `8.50`. Without `digits` at most 3 after the point |
 | `share.show(.Percent)`, for 0.756 | `76%`. With `digits: 1` it's `75.6%` |
 | `day.show()`, `.Long`, `.Weekday` | `24 Dec 2026`, `24 December 2026`, `Thursday` |
+| `day.show_to(other)`, `.Long` | `24–27 Dec 2026`, `24 Dec – 3 Jan 2026`, `24 Dec 2026 – 3 Jan 2027` |
 | `day.weekday().show()`, `day.weekday().show(.Short)` | `Thursday`, `Thu` |
 | `Language.first_weekday()` | `Weekday.Sunday` |
 | `t.show()` | `6:45 pm`, or `18:45` when the phone is set to 24 hours. `t.show(in: zone)` is for another time zone |
@@ -118,6 +125,11 @@ digits after `.`, and works everywhere including in a `worker fn`. Writing for p
   and the region of the phone.
 - A test and `drip run` always have the same table: English with 24 hours, as in `24 Dec 2026`, and UTC.
 - Only the Gregorian calendar, which is the usual one on Android in every language.
+- `day.show_to(end)` writes a range: one day as `24 Dec 2026`, days of one month as `24–27 Dec 2026`, and otherwise the shared year once or
+  both days whole, in the order of the phone's table.
+- **Relative time:** the [`ago`](plugins.md#shipped-plugins) plugin has `ago.ago(when, now)`, which says `just now`, `5 minutes ago`,
+  `in 2 hours`, `yesterday`, `3 days ago`, `2 weeks ago`, `4 months ago` or `2 years ago`. Its texts use `tr` with `one:` forms, so
+  they are in `texts/<lang>.txt` like any other.
 
 ## Which language
 
@@ -134,4 +146,4 @@ digits after `.`, and works everywhere including in a `worker fn`. Writing for p
 
 ## Later, or in a plugin
 
-Deferred i18n items (multi-number and gender forms, short day names, date spans, `ago()`, `with Language("hi")` in tests, and translator file import/export) are tracked in [later.md](later.md#d-language-engine-and-runtime).
+Deferred i18n items (multi-number and gender forms, short day names, and `with Language("hi")` in tests) are tracked in [later.md](later.md#d-language-engine-and-runtime).

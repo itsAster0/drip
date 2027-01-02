@@ -105,7 +105,12 @@ fn run(command: Command) -> ExitCode {
         Command::Expand { app, function } => {
             expand(&app.file, function.as_deref().unwrap_or_default())
         }
-        Command::Texts { app, languages } => texts::texts(&app.file, &languages),
+        Command::Texts {
+            app,
+            languages,
+            export,
+            import,
+        } => texts::texts(&app.file, &languages, export.as_deref(), import.as_deref()),
         Command::Test { files } => run::test(&files),
         Command::Show(it) => run::show(&it.app.file, it.test.as_ref()),
         Command::Run(app) => run::run(&app.file),
