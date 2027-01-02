@@ -104,7 +104,8 @@ internal class AudioService : Service() {
         }
         session.setMetadata(meta.build())
         val notification = notification(item)
-        if (shown) {
+        // On Android 11 and older, `startForeground` posts asynchronously via AMS; calling `news.notify` right after can race ahead without FLAG_FOREGROUND_SERVICE.
+        if (shown && Build.VERSION.SDK_INT >= 31) {
             runCatching { news.notify(id, notification) }
             return
         }
@@ -167,7 +168,9 @@ internal class AudioService : Service() {
     private fun end() {
         // The next start gets a service of its own, also when Android hasn't ended this one yet.
         if (one === this) one = null
+        session.isActive = false
         stopForeground(STOP_FOREGROUND_REMOVE)
+        runCatching { news.cancel(id) }
         stopSelf()
     }
 

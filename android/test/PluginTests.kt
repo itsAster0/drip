@@ -412,8 +412,18 @@ private fun awaitReading(what: String, ready: () -> Boolean) {
 /** What `nets.drip` shows after this word. */
 private fun World.shown(what: String) = renderer.view.words().first { it.startsWith("$what ") }.removePrefix("$what ")
 
+private fun World.setWifi(enabled: Boolean) {
+    if (Build.VERSION.SDK_INT >= 29) {
+        shell("svc wifi ${if (enabled) "enable" else "disable"}")
+    } else {
+        // On Android 8, shell (UID 2000) lacks CHANGE_WIFI_STATE for `svc wifi`, so use WifiManager directly.
+        @Suppress("DEPRECATION")
+        activity.applicationContext.getSystemService(android.net.wifi.WifiManager::class.java).isWifiEnabled = enabled
+    }
+}
+
 private fun World.online() {
-    shell("svc wifi enable")
+    setWifi(true)
     shell("svc data enable")
     awaitReading("validated Wi-Fi") {
         press("Read")
@@ -429,7 +439,7 @@ private fun World.followsNetworks() {
     try {
         online()
         press("Forget")
-        shell("svc wifi disable")
+        setWifi(false)
         until("mobile data", 30) { shown("seen") == "online metered" }
         val down = SystemClock.elapsedRealtime()
         shell("svc data disable")
@@ -438,7 +448,7 @@ private fun World.followsNetworks() {
         press("Read")
         until("a reading") { shown("read") == "none" }
         val up = SystemClock.elapsedRealtime()
-        shell("svc wifi enable")
+        setWifi(true)
         // Wi-Fi is often there before Android has looked whether it leads anywhere.
         until("Wi-Fi", 30) { shown("seen") in listOf("online metered, none, online", "online metered, none, limited, online") }
         android.util.Log.i("DripNetwork", "none after $gone ms, online after ${SystemClock.elapsedRealtime() - up} ms")
@@ -447,7 +457,7 @@ private fun World.followsNetworks() {
         same(all, shown("seen"), "and nothing after it")
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     } finally {
-        shell("svc wifi " + if (wifi == "0") "disable" else "enable")
+        setWifi(wifi != "0")
         shell("svc data " + if (data == "0") "disable" else "enable")
     }
 }
@@ -724,9 +734,10 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             leaves()
             until("a no") { shown("locks") == "unlock false" }
             back()
-            // Nobody answers for as long as the app has said, and Android's window goes away.
+            // Nobody answers for as long as the app has said, and Android's window goes away (on Android 8 the PIN activity stays until dismissed).
             asks("Unlock soon")
             until("the end of the time") { shown("locks") == "soon false" }
+            if (Build.VERSION.SDK_INT < 28) leaves()
             back()
             // A second question while one is open. The buttons of the app are behind Android's window, so this one is pressed without a finger.
             asks()
@@ -735,9 +746,21 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             leaves()
             until("the first") { shown("locks") == "again false, unlock false" }
             back()
-            // Another activity is another screen.
+            // Another activity is another screen (on Android 8 the PIN activity stops this one until dismissed).
             asks()
-            recreate()
+            if (Build.VERSION.SDK_INT >= 28) {
+                recreate()
+            } else {
+                val old = activity
+                recreate {
+                    for (time in 1..3) {
+                        if (drip.demo.DemoActivity.opened !== old) break
+                        runner.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                        val end = SystemClock.uptimeMillis() + 2000
+                        while (drip.demo.DemoActivity.opened === old && SystemClock.uptimeMillis() < end) SystemClock.sleep(16)
+                    }
+                }
+            }
             until("a no after the change") { shown("locks") == "unlock false" }
             back()
             // It works again after all of that, and nothing is left of it.
@@ -934,7 +957,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
     },
     "small: clipboard reads only text with a focused screen and hides a secret preview" to {
-        val manager = activity.getSystemService(ClipboardManager::class.java)
+        val manager = main { activity.getSystemService(ClipboardManager::class.java) }
         val app = activity.engine.plugins!!.app
         until("focus") { activity.hasWindowFocus() }
         main { app.activity = null }
@@ -995,18 +1018,22 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
     "pick_android previews a JPEG with an EXIF quarter turn" to {
         val photo = File(activity.cacheDir, "quarter-turn.jpg")
         try {
-            val bitmap = android.graphics.Bitmap.createBitmap(48, 24, android.graphics.Bitmap.Config.ARGB_8888)
-            photo.outputStream().use { check(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it)) }
+            // Android 8's ExifInterface.getMimeType reads a 5000-byte signature header, so draw a patterned image > 5 KB.
+            val bitmap = android.graphics.Bitmap.createBitmap(240, 120, android.graphics.Bitmap.Config.ARGB_8888)
+            for (y in 0 until 120) for (x in 0 until 240) {
+                bitmap.setPixel(x, y, android.graphics.Color.rgb((x * 13 + y * 7) and 0xFF, (x * 5 xor y * 11) and 0xFF, (x * 17 + y * 3) and 0xFF))
+            }
+            photo.outputStream().use { check(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, it)) }
             android.media.ExifInterface(photo.path).apply {
                 setAttribute(android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_ROTATE_90.toString())
                 saveAttributes()
             }
             val bytes = photo.readBytes()
             val old = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            same(48 to 24, old.width to old.height)
+            same(240 to 120, old.width to old.height)
             if (Build.VERSION.SDK_INT >= 28) {
                 val preview = drip.renderer.From28.decode(bytes, false) { _, _ -> 1 }!!.bitmap
-                same(24 to 48, preview.width to preview.height)
+                same(120 to 240, preview.width to preview.height)
             }
         } finally {
             photo.delete()
@@ -2608,6 +2635,32 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         shows("there secret: A message, ; public: A message, ")
     },
 
+    "loads: only an old phone asks before a file goes into the phone's Downloads" to {
+        val it = Loading(this)
+        it.serve { Reply(200, "file".toByteArray(), listOf("Content-Type: text/plain")) }
+        if (Build.VERSION.SDK_INT < 29) {
+            check(activity.checkSelfPermission("android.permission.WRITE_EXTERNAL_STORAGE") != PackageManager.PERMISSION_GRANTED) { "it's allowed already" }
+            press("Public")
+            // The app's own screen says why first.
+            press("Continue")
+            system("permission_deny_button")
+            shows("problem denied")
+            same(emptyList<Any>(), it.loads.all())
+            // No tap counts while that screen still leaves.
+            until("the end of the reason") { "Continue" !in renderer.view.words() }
+            settle()
+            press("Public")
+            press("Continue")
+            system("permission_allow_button")
+        } else {
+            press("Public")
+        }
+        until("the beginning") { it.one("public") != null }
+        same(State.Done, it.ends(this, "public"))
+        same("Everybody.txt", it.nameOf("public"))
+        it.loads.remove("public")
+    },
+
     "loads: a download goes on where it stopped, and leaves nothing when it is cancelled" to {
         val file = ByteArray(400_000) { (it * 31 / 7).toByte() }
         val it = Loading(this)
@@ -2737,6 +2790,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
     },
 
     "loads: a sign-in page cannot replace a PDF, even on resume" to {
+        mayWrite()
         val files = Loading(this)
         val pdf = listOf("APPLICATION/Pdf")
         for (path in listOf("/login", "/missing", "/resume")) {
@@ -2824,6 +2878,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
     },
 
     "loads: a private query never follows a redirect or appears in public" to {
+        mayWrite()
         val files = Loading(this)
         val token = "queryMarker77"
         val query = mapOf("ticket" to token)
@@ -2968,32 +3023,6 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         same("", long.removeSuffix(".gz").replace(family, ""))
     },
 
-    "loads: only an old phone asks before a file goes into the phone's Downloads" to {
-        val it = Loading(this)
-        it.serve { Reply(200, "file".toByteArray(), listOf("Content-Type: text/plain")) }
-        if (Build.VERSION.SDK_INT < 29) {
-            check(activity.checkSelfPermission("android.permission.WRITE_EXTERNAL_STORAGE") != PackageManager.PERMISSION_GRANTED) { "it's allowed already" }
-            press("Public")
-            // The app's own screen says why first.
-            press("Continue")
-            system("permission_deny_button")
-            shows("problem denied")
-            same(emptyList<Any>(), it.loads.all())
-            // No tap counts while that screen still leaves.
-            until("the end of the reason") { "Continue" !in renderer.view.words() }
-            settle()
-            press("Public")
-            press("Continue")
-            system("permission_allow_button")
-        } else {
-            press("Public")
-        }
-        until("the beginning") { it.one("public") != null }
-        same(State.Done, it.ends(this, "public"))
-        same("Everybody.txt", it.nameOf("public"))
-        it.loads.remove("public")
-    },
-
     "loads: a file is where the script wants it, and two with one name are two" to {
         mayWrite()
         val it = Loading(this)
@@ -3064,6 +3093,9 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             val half = it.loads.places.file(load)
             check(half?.delete() ?: (it.context.contentResolver.delete(android.net.Uri.parse(load.public), null, null) == 1)) { "it can't be deleted" }
             until("the job") { scheduler.allPendingJobs.any { it.id == Loads.FIRST + load.number } }
+            // Wait for LoadsService's main.post { jobFinished(params, true) } to finish rescheduling before forcing the retry.
+            main {}
+            SystemClock.sleep(300)
             begins(scheduler.allPendingJobs.single { it.id == Loads.FIRST + load.number })
             same(State.Done, it.ends(this, path), path)
             check(it.read(path).contentEquals(file)) { "$path is another file" }
@@ -3962,12 +3994,25 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
 
         val script = Script(this)
         val location = LocationAnswer(script.app)
-        shell("cmd location set-location-enabled true")
+        val manager = activity.getSystemService(android.location.LocationManager::class.java)
+        if (Build.VERSION.SDK_INT >= 30) {
+            shell("cmd location set-location-enabled true")
+        } else {
+            // On Android 8, ACCESS_COARSE_LOCATION only allows the network provider (gps requires ACCESS_FINE_LOCATION).
+            // `location_providers_allowed` only accepts one `+provider` token per write.
+            shell("settings put secure location_providers_allowed +gps")
+            shell("settings put secure location_providers_allowed +network")
+        }
         try {
             // 1) Without ACCESS_COARSE_LOCATION (revoked by tools/android-test), fails with Error.Denied (failed 2).
             if (activity.checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED) {
                 same("failed 2", script.ask(PlaceKind) { location.here(it, 60_000, 3_000, 2) })
-                runner.uiAutomation.grantRuntimePermission("drip.demo", perm)
+                if (Build.VERSION.SDK_INT >= 28) {
+                    runner.uiAutomation.grantRuntimePermission("drip.demo", perm)
+                } else {
+                    shell("pm grant drip.demo $perm")
+                    until(perm) { activity.checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED }
+                }
             }
 
             // 2) Test immediate cancellation (listener removed long before 30s wait).
@@ -3976,22 +4021,57 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             val beforeCancel = SystemClock.elapsedRealtime()
             script.app.cancelled(id)
             until("location listener removed promptly", seconds = 5) {
-                "drip.demo" !in shell("dumpsys location").substringAfter("Location Listeners:", "").substringBefore("Historical Locations:")
+                val listeners = shell("dumpsys location")
+                    .substringAfter("Location Listeners:", "")
+                    .substringBefore("Active Records by Provider:")
+                    .substringBefore("Historical Locations:")
+                "drip.demo" !in listeners
             }
             check(SystemClock.elapsedRealtime() - beforeCancel < 5_000) { "cancel did not release listener quickly" }
 
-            // 3) Inject a location via GPS test provider and verify rounded coordinates come back.
-            shell("appops set com.android.shell android:mock_location allow")
-            shell("cmd location providers add-test-provider gps --requiresSatellite")
-            shell("cmd location providers set-test-provider-enabled gps true")
-            shell("cmd location providers set-test-provider-location gps --location 41.1579,-8.6291")
+            // 3) Inject a location via test provider and verify rounded coordinates come back.
+            // `cmd location providers` and coarse GPS access were added in Android 12 (API 31).
+            if (Build.VERSION.SDK_INT >= 31) {
+                shell("appops set com.android.shell android:mock_location allow")
+                shell("cmd location providers add-test-provider gps --requiresSatellite")
+                shell("cmd location providers set-test-provider-enabled gps true")
+                shell("cmd location providers set-test-provider-location gps --location 41.1579,-8.6291")
+            } else {
+                shell("appops set drip.demo android:mock_location allow")
+                main {
+                    runCatching { manager.removeTestProvider("network") }
+                    @Suppress("DEPRECATION")
+                    manager.addTestProvider("network", true, false, false, false, false, false, false, 1, 2)
+                    manager.setTestProviderEnabled("network", true)
+                    // Before API 29, LocationManagerService only delivers network locations to COARSE callers when `noGPSLocation` is present.
+                    val base = android.location.Location("network").apply {
+                        latitude = 41.1579
+                        longitude = -8.6291
+                        accuracy = 10f
+                        time = System.currentTimeMillis()
+                        elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
+                    }
+                    val mock = android.location.Location(base).apply {
+                        extras = android.os.Bundle().apply { putParcelable("noGPSLocation", base) }
+                    }
+                    manager.setTestProviderLocation("network", mock)
+                }
+                until("mock location cached") {
+                    runCatching { manager.getLastKnownLocation("network") }.getOrNull() != null
+                }
+            }
             val got = script.ask(PlaceKind) { location.here(it, 60_000, 2_000, 2) }!!
             val parts = got.removeSurrounding("[", "]").split(", ")
+            check(parts.size >= 3) { "unexpected place: $got" }
             val lat = parts[1].toDouble()
             val lon = parts[2].toDouble()
             check(lat in 41.0..41.3 && lon in -8.8..-8.4) { "unexpected place: $got" }
         } finally {
-            runCatching { shell("cmd location providers remove-test-provider gps") }
+            if (Build.VERSION.SDK_INT >= 31) {
+                runCatching { shell("cmd location providers remove-test-provider gps") }
+            } else {
+                runCatching { main { manager.removeTestProvider("network") } }
+            }
         }
     },
 
@@ -4922,10 +5002,12 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             check("\"http_engine\":true" in listJson) { "http_engine not persisted in $listJson" }
 
             // Gzip-compressed response under HttpEngine (which ignores Accept-Encoding: identity) finishes with decoded bytes.
-            requests.clear()
-            same("", files.start("/gzip.txt", retry = 50, httpEngine = true, baseUrl = base))
-            same(State.Done, files.ends(this, "/gzip.txt"))
-            same("compressed payload ".repeat(500), String(files.read("/gzip.txt")))
+            if (Build.VERSION.SDK_INT >= 34 && android.os.ext.SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 7) {
+                requests.clear()
+                same("", files.start("/gzip.txt", retry = 50, httpEngine = true, baseUrl = base))
+                same(State.Done, files.ends(this, "/gzip.txt"))
+                same("compressed payload ".repeat(500), String(files.read("/gzip.txt")))
+            }
 
             // POST download with http_engine = true.
             requests.clear()

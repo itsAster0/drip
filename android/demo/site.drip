@@ -13,7 +13,7 @@ state css = CSS
 state is_open = true
 state own: text? = nil
 
-let BUTTONS = "<button id=whole onclick='document.documentElement.requestFullscreen()'>Whole</button><input id=file type=file multiple onchange='drip.send(`files ` + [...this.files].map(f => f.name).join())'>"
+let BUTTONS = "<button id=whole onclick='(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen).call(document.documentElement)'>Whole</button><input id=file type=file multiple onchange='drip.send(`files ` + [...this.files].map(f => f.name).join())'>"
 let LINKS = "<a id=on href='/second'>On</a> <a id=sub href='https://a.shop.test/x'>Sub</a> <a id=out href='https://else.test/'>Out</a> <a id=load href='/some.zip'>Load</a> <a id=pdf href='/get?id=19'>Notes</a>"
 let HEARS = "<script>const begin = () => \{ drip.send('begins'); drip.hear(words => drip.send('got ' + words)) }; if (window.drip) begin(); else addEventListener('drip', begin)</script>"
 let FORM = "<form id=form method=post action='https://else.test/form'></form><iframe src='https://frame.test/'></iframe>"
@@ -28,6 +28,8 @@ fn page_at(url: text) -> os.Value {
   }
   // Then Android asks the network, where nobody has this name.
   if url == "{AT}/silent" { return .Nothing }
+  // Real local HTTP server for 404 tests (older Chromium ignores shouldInterceptRequest status codes for onReceivedHttpError).
+  if url.starts("http://127.0.0.1:18404/") { return .Nothing }
   if url == "https://a.shop.test/x" { return html("<title>Shop</title>") }
   if url == "https://frame.test/" {
     return html("<title>Frame</title><script>parent.postMessage('drip', '*'); window.order = 1</script>")
@@ -99,7 +101,7 @@ screen Home() {
             "{AT}/first",
             html: own,
             touch: .Pulls,
-            inside: ["*.shop.test"],
+            inside: ["*.shop.test", "http://127.0.0.1:18404"],
             css:,
             first: "window.early = (window.early || 0) + 1",
             last: "document.body.dataset.last = 'yes'",

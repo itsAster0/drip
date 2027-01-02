@@ -114,7 +114,7 @@ if [ "$kind" != release ]; then
   sed -e '/<\/activity>/r android/demo/web.xml' -e 's/<application /<application android:usesCleartextTraffic="true" android:name=".DemoApp" /' \
     -e 's#</application>#    <provider android:name="drip.demo.OwnFeed" android:authorities="own.feed.example" android:exported="true" />\n  </application>#' \
     -e 's/^\(.*permission\.\)CAMERA\(.*\)$/&\n\1ACTIVITY_RECOGNITION\2\n\1SCHEDULE_EXACT_ALARM\2\n\1POST_NOTIFICATIONS\2\n\1ACCESS_COARSE_LOCATION\2/' \
-    -e 's/^\(.*permission\.\)INTERNET\(" \)\(.*\)$/&\n\1WRITE_EXTERNAL_STORAGE\2android:maxSdkVersion="28" \3/' android/demo/AndroidManifest.xml > $manifest
+    -e 's/^\(.*permission\.\)INTERNET\(" \)\(.*\)$/&\n\1WRITE_EXTERNAL_STORAGE\2android:maxSdkVersion="28" \3\n\1CHANGE_WIFI_STATE\2android:maxSdkVersion="28" \3/' android/demo/AndroidManifest.xml > $manifest
 fi
 "$drip" native $all out/native $manifest
 manifest=out/native/AndroidManifest.xml

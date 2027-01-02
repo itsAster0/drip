@@ -193,6 +193,7 @@ pub view page(
 /// How the page is after Android has called this
 fn after(was: Now, call: text, it: os.Heard, unsafe: text, failed: text) -> Now {
   if call == "onPageStarted" {
+    if !yes(it, 1) { return was }
     let trouble = if words(it, 0) == failed { was.trouble } else { nil }
     return Now { ..was, url: words(it, 0), loading: true, progress: 0, trouble }
   }
@@ -404,21 +405,42 @@ fn with(html: text?, early: text) -> text? {
 
 fn client(c: Calls) -> [os.Reply] {
   return [
-    webkit.when_on_page_started((it, url, icon) => os.Does {
-      then: [
-        // For whatever came past the guard
-        os.pick(c.sites.may_stay(url), .Nothing, it.load_url("about:blank"))
-        c.sites.only(url, run_in(it, c.early))
-      ]
-      hear: [url]
+    webkit.when_on_page_started((it, url, icon) => {
+      // Older WebView (Chrome 69 on Android 8) fires onPageStarted for a 204 blocked by `guard` before keeping the current page;
+      // enforce about:blank on commit/finish instead so a blocked POST never races and blanks the current page.
+      let ok = c.sites.may_stay(url)
+      return os.Does {
+        then: [c.sites.only(url, run_in(it, c.early))]
+        hear: [url, ok]
+      }
     })
-    webkit.when_on_page_commit_visible((it, url) => os.Does {
-      then: joined([[c.sites.only(url, run_in(it, c.early))], c.connect(it, url)])
-      hear: []
+    webkit.when_on_page_commit_visible((it, url) => {
+      let at = it.get_url()
+      return os.Does {
+        then: joined([
+          [
+            os.pick(c.sites.may_stay(at), .Nothing, it.load_url("about:blank"))
+            c.sites.only(url, run_in(it, c.early))
+          ]
+          c.connect(it, url)
+        ])
+        hear: []
+      }
     })
-    webkit.when_on_page_finished((it, url) => os.Does {
-      then: joined([[c.sites.only(url, run_in(it, "{c.early}{c.last}"))], c.connect(it, url)])
-      hear: [url, it.get_title(), it.can_go_back(), it.can_go_forward()]
+    webkit.when_on_page_finished((it, url) => {
+      // Check the committed WebView URL (`getUrl()`), not the callback URL: Chrome 69 fires onPageFinished for a 204-blocked POST while staying on the old page.
+      // Report `url` when allowed so `loadDataWithBaseURL` keeps its base URL instead of `data:text/html,...`.
+      let at = it.get_url()
+      return os.Does {
+        then: joined([
+          [
+            os.pick(c.sites.may_stay(at), .Nothing, it.load_url("about:blank"))
+            c.sites.only(url, run_in(it, "{c.early}{c.last}"))
+          ]
+          c.connect(it, url)
+        ])
+        hear: [os.pick(c.sites.may_stay(url), url, at), it.get_title(), it.can_go_back(), it.can_go_forward()]
+      }
     })
     webkit.when_do_update_visited_history((it, url, again) => os.Does {
       hear: [url, it.get_title(), it.can_go_back(), it.can_go_forward()]

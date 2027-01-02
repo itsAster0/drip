@@ -56,7 +56,7 @@ class LocationAnswer(private val app: App) : Location {
                 }
                 if (!anyAllowed && sawDenied) return@work call.fail(Error.Denied)
                 val nowNanos = SystemClock.elapsedRealtimeNanos()
-                val known = lastList.filter { it.elapsedRealtimeNanos > 0L }.maxByOrNull { it.elapsedRealtimeNanos }
+                val known = lastList.filter { it.elapsedRealtimeNanos in 1L..nowNanos }.maxByOrNull { it.elapsedRealtimeNanos }
                 val age = known?.let { TimeUnit.NANOSECONDS.toMillis(nowNanos - it.elapsedRealtimeNanos) }
                 val found = if (age != null && age in 0 until old) {
                     known
@@ -81,21 +81,30 @@ class LocationAnswer(private val app: App) : Location {
     private fun ask(manager: LocationManager, sources: List<String>, wait: Long, cancelled: AtomicBoolean, call: Tries<Place>): Found? {
         if (cancelled.get()) return null
         val first = CompletableFuture<Found>()
-        if (Build.VERSION.SDK_INT >= 30) {
-            val signal = CancellationSignal()
+        // Android 11's getCurrentLocation(CancellationSignal) only stops client delivery and leaves the system listener until its 30s timeout; use requestLocationUpdates/removeUpdates before API 31.
+        if (Build.VERSION.SDK_INT >= 31) {
+            val signals = ArrayList<CancellationSignal>(sources.size)
+            val cancelAll = {
+                val active = synchronized(signals) { signals.toList() }
+                for (signal in active) signal.cancel()
+            }
             call.onCancel {
-                signal.cancel()
+                cancelAll()
                 first.cancel(false)
             }
-            if (cancelled.get()) {
-                signal.cancel()
-                return null
-            }
+            if (cancelled.get()) return null
             var started = 0
             var sawDenied = false
             try {
                 val executor = app.context.mainExecutor
                 for (source in sources) {
+                    // Each getCurrentLocation registers its own cancel listener; sharing one CancellationSignal would overwrite earlier ones.
+                    val signal = CancellationSignal()
+                    synchronized(signals) { signals += signal }
+                    if (cancelled.get()) {
+                        signal.cancel()
+                        return null
+                    }
                     try {
                         manager.getCurrentLocation(source, signal, executor) { loc -> if (loc != null) first.complete(loc) }
                         started++
@@ -110,7 +119,7 @@ class LocationAnswer(private val app: App) : Location {
                 }
                 return runCatching { first.get(wait, TimeUnit.MILLISECONDS) }.getOrNull()
             } finally {
-                signal.cancel()
+                cancelAll()
             }
         }
         val listener = object : LocationListener {
@@ -152,8 +161,8 @@ class LocationAnswer(private val app: App) : Location {
     /** The town. Android asks a service of the phone for it, and some phones have none. */
     private fun name(at: Found, deadline: Long, cancelled: AtomicBoolean, call: Tries<Place>): String {
         if (cancelled.get() || !Geocoder.isPresent()) return ""
+        val left = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1L)
         if (Build.VERSION.SDK_INT >= 33) {
-            val left = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1L)
             val got = CompletableFuture<String>()
             call.onCancel { got.cancel(false) }
             if (cancelled.get()) return ""
@@ -176,10 +185,15 @@ class LocationAnswer(private val app: App) : Location {
                 got.get(left, TimeUnit.MILLISECONDS)
             }.getOrDefault("")
         }
-        @Suppress("DEPRECATION") // What replaces it needs Android 13.
-        val all = runCatching { Geocoder(app.context, Locale.getDefault()).getFromLocation(at.latitude, at.longitude, 1) }.getOrNull()
-        val one = all?.firstOrNull() ?: return ""
-        return one.locality ?: one.subAdminArea ?: one.adminArea ?: ""
+        // Before Android 13, getFromLocation blocks without a timeout; bound it by `deadline` as API 33+ does.
+        val got = CompletableFuture.supplyAsync {
+            @Suppress("DEPRECATION") // What replaces it needs Android 13.
+            val one = runCatching { Geocoder(app.context, Locale.getDefault()).getFromLocation(at.latitude, at.longitude, 1) }.getOrNull()?.firstOrNull()
+            one?.locality ?: one?.subAdminArea ?: one?.adminArea ?: ""
+        }
+        call.onCancel { got.cancel(true) }
+        if (cancelled.get()) return ""
+        return runCatching { got.get(left, TimeUnit.MILLISECONDS) }.getOrDefault("")
     }
 
     /** A server needs no exact place to know the weather. */

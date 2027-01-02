@@ -629,9 +629,20 @@ val sensorTests: List<Pair<String, World.() -> Unit>> = listOf(
             sensors.listening("Sensors.roll", true)
             sensors.listening("Sensors.pitch", true)
             sensors.listening("Sensors.heading", true)
+            val expected = mutableSetOf(
+                "sensors.Sensors.pressure",
+                "sensors.Sensors.roll",
+                "sensors.Sensors.pitch",
+                "sensors.Sensors.heading",
+            )
+            // Android 11 (API 30) Goldfish HAL does not emit initial events for on-change light/proximity sensors until externally changed.
+            if (Build.VERSION.SDK_INT != 30) {
+                expected += "sensors.Sensors.light"
+                expected += "sensors.Sensors.near"
+            }
             val seen = mutableSetOf<String>()
             val deadline = System.currentTimeMillis() + 10_000
-            while (seen.size < 6 && System.currentTimeMillis() < deadline) {
+            while (!seen.containsAll(expected) && System.currentTimeMillis() < deadline) {
                 val ev = script.events.poll(1, TimeUnit.SECONDS) ?: continue
                 seen += ev.first
                 if (ev.first == "sensors.Sensors.heading") {
@@ -639,18 +650,7 @@ val sensorTests: List<Pair<String, World.() -> Unit>> = listOf(
                     check(deg >= 0.0 && deg < 360.0) { "real heading out of range: $deg" }
                 }
             }
-            same(
-                setOf(
-                    "sensors.Sensors.light",
-                    "sensors.Sensors.near",
-                    "sensors.Sensors.pressure",
-                    "sensors.Sensors.roll",
-                    "sensors.Sensors.pitch",
-                    "sensors.Sensors.heading",
-                ),
-                seen,
-                "initial emulator sensor readings",
-            )
+            check(seen.containsAll(expected)) { "initial emulator sensor readings: expected $expected, found $seen" }
         } finally {
             sensors.listening("Sensors.light", false)
             sensors.listening("Sensors.near", false)
