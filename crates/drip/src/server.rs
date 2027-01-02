@@ -1,11 +1,11 @@
 //! The developer's side of the release server. `curl` asks it, as `openssl` signs and `git` fetches: a program of its own that every computer
 //! has, which knows HTTPS. `docs/server.md` says what the server does.
 
+use crate::curl::{Aside, basics, curl, is_address};
 use crate::guard::{Guard, read_guard};
 use crate::release::{Result, one};
 use drip_engine::release::{Key, Verify, sha256};
 use drip_release::{Keys, SignerConfig, signed_by, verify};
-use drip_server::curl::{Aside, basics, curl, is_address};
 use drip_server_core::Json::{self, *};
 use drip_server_core::{Command, Part, Rollout, State, hex, span};
 use std::collections::{BTreeMap, BTreeSet};

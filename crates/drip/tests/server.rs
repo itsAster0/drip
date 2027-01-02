@@ -231,6 +231,19 @@ impl Project {
     }
 }
 
+/// Formats a UTC second in a fixed offset, for `--at` input in a test's timezone.
+fn format_offset(utc: u64, offset_min: i16) -> String {
+    if offset_min == 0 {
+        return drip_release::when(utc);
+    }
+    let shifted = (utc as i64 + i64::from(offset_min) * 60).max(0) as u64;
+    let base = drip_release::when(shifted);
+    let base = base.strip_suffix(" UTC").unwrap_or(&base);
+    let sign = if offset_min > 0 { '+' } else { '-' };
+    let abs = offset_min.unsigned_abs();
+    format!("{base} {sign}{:02}:{:02}", abs / 60, abs % 60)
+}
+
 /// Without a date, and without the address, which is another one each time.
 fn plain(text: &str, place: &Place) -> String {
     let text = text.replace(&place.address(), "SERVER");
@@ -820,7 +833,7 @@ fn rules_on_channel_and_release_send() {
 
     // `--at` (parsed in local TZ, shown in both local and UTC), `--steps`, and `--cancel`.
     ann.write("app.drip", &script(5));
-    let future = drip_server::format_offset(
+    let future = format_offset(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -892,7 +905,7 @@ fn rules_on_channel_and_release_send() {
     );
 
     // Unreadable TZ prints explicit notice instead of silently using UTC, AND a second `--at` / rollback warns about replaced waiting release.
-    let future2 = drip_server::format_offset(
+    let future2 = format_offset(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -2205,7 +2218,7 @@ fn release_refresh_refuses_rollout_conflicts_and_empty_and_works_without_compili
         "--send",
         "--yes",
         "--at",
-        &drip_server::format_offset(
+        &format_offset(
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()

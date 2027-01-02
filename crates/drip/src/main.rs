@@ -9,6 +9,7 @@ mod cli;
 mod complete;
 mod costs;
 mod counts;
+mod curl;
 mod diff;
 mod explain;
 mod guard;
@@ -43,6 +44,7 @@ mod switch;
 mod sync;
 mod targets;
 mod texts;
+mod time;
 mod ui;
 mod words;
 
