@@ -36,7 +36,7 @@ Everything that isn't built yet lives in one list here, in the order we'd take i
 - [ ] In-place list and map mutation in state/records, with Lean proof in `Share.lean` ([design](#changing-a-list-in-place))
 - [ ] Sources and scopes: passing/storing `Source<T>` as a value, sources inside views, `on x.changed` outside scope, `answer(source, val)` for all inputs, priority fetching (`flow`/sources), `keep for` in closed scopes, and two scopes of the same kind open at once
 - [ ] Warning when a kept function created in a view is stored in file `state` and outlives its view
-- [ ] UI and rendering: optional visible scroll bars, double-tap event, PDF view export, renderer-driven plugin tracks (`pub track roll`), multi-window and foldable fold rect, `hovered` and keyboard shortcuts, native view scroll/clip rules, and remaining non-shader kernels
+- [ ] UI and rendering: optional visible scroll bars, PDF view export, renderer-driven plugin tracks (`pub track roll`), multi-window and foldable fold rect, `hovered` and keyboard shortcuts, native view scroll/clip rules, and remaining non-shader kernels
 - [ ] Languages and i18n: multi-number and gender forms, short day names, date spans, `ago()` plugin, `with Language("hi")` in tests, and translator export/import tool
 - [ ] Chunked worker unpacking between frames (only if real phones miss frames on large worker replies)
 - [ ] Calling a function by its number (measure first)
@@ -47,7 +47,7 @@ Everything that isn't built yet lives in one list here, in the order we'd take i
 - [ ] `web`: optional `X-Requested-With` suppression via an `androidx.webkit` plugin
 - [ ] `downloads`: `If-Range` + `Last-Modified`, `Retry-After` delays, and a foreground-service fallback for aggressive OEM battery killers
 - [ ] `audio`: restarting playback from a media-button receiver after process death, artwork in `MediaMetadata`, and an optional ducking mode
-- [ ] `background` and `notices`: Direct Boot (`LOCKED_BOOT_COMPLETED`) support and an OEM battery-exemption settings helper
+- [x] `background` and `notices`: Direct Boot (`LOCKED_BOOT_COMPLETED`) support and an OEM battery-exemption settings helper
 - [ ] `camera`: zoom, exposure and video recording
 - [ ] `http` and `sockets`: dedicated HTTP/2 transport plugin, WebSocket `permessage-deflate` and binary frames
 
