@@ -61,7 +61,7 @@ the end, each a `u8` and its values:
 | 30 | `paints` | count `u16`, that many shader fills | The whole table of live shader fills referenced by colour kind 3, omitted when none are live. Each fill is `program u16`, fallback colour (kind 0–2), count `u8` of uniforms (0 float `f32`, 1 colour kind 0–2, 2 track: `along` + `again bool` + `u16` points of 2 × `f32`, 3 int `i32`) |
 | 31 | `counting` | node, paragraph, run `u32`, motion `u16`, from and to `f64`, decimals `u8` (0 to 18), then texts: ten digits, the point, the sign between groups; three `u8`: the digits in the last group, in the others, and how many have to be before the first sign; then texts: minus, before and after the number | Of a `counting`. The paragraph is what it says at the end. A new `run` begins a count from the number that is seen, and the first one from `from`. Motion 0 shows the paragraph at once |
 | 32 | `takes_back` | on `bool` | Whether the app does something with the phone's back: a page to go back to, something over the page, or an `on back`. A new renderer begins with no. See [the back gesture](#the-back-gesture) |
-| 33 | `slip` | node, height `f32`, place `u8`, first `bool` | How far a bar can go away with the upright scrolls in a `box`, in pixels. A height of 0 ends it. Place 0 leaves it where it is, 1 begins with the bar away, and 2 brings it back. When `first` is true, the bar takes the finger's and fling's way before the scroll moves, in both directions. See [below](#what-moves-without-the-engine) |
+| 33 | `slip` | node, height `f32`, place `u8`, flags `u8` | How far a bar can go away with the upright scrolls in a `box`, in pixels. A height of 0 ends it. Place 0 leaves it where it is, 1 begins with the bar away, and 2 brings it back. Flag bit 0 (`first`) makes the bar take the finger's and fling's way before the scroll moves, in both directions. Flag bit 1 (`stay`) leaves the bar where the finger leaves it instead of going to an end. See [below](#what-moves-without-the-engine) |
 | 34 | `event` | number `u32`, value `f32` | What a plugin sent last with the event of this number, for all that follows it. It comes before or after the first `follow` with it |
 | 35 | `select` | node (`input`), run `u32`, from `i32`, to `i32` | Moves the cursor or marked range of a non-hidden `input`, counted in Unicode code points (`0..=2²⁹`). Dropped if `run` is older than what the user has typed; places past the end move to the end |
 | 36 | `carries` | node, text | Plain text that a long press on a `box` drags out to this or another app (`startDragAndDrop` with `DRAG_FLAG_GLOBAL`). Empty ends it |
@@ -160,7 +160,7 @@ One block for each event. It starts with a `u8`:
 | 16 | `zoomed` | node, scale `f32`. What is in a box with `zoom` is so much larger now, and rests |
 | 17 | `called` | node, function `i64`, then [values](../android/README.md) with their count. The view of a plugin calls a function whose number was in its data |
 | 18 | `passed` | node (`scroll`), which `u16`, past `bool`. Sent once each time the scroll crosses mark `which` (`offset > 0` for place 0, `offset >= place` otherwise), or turns for a mark below 0: `past` is true when it goes down now, and false when it goes up or is at 0. Never per frame |
-| 19 | `slipped` | node, away `bool`. The bar of a `slip` goes to its other end now. Never sent while it's on the way |
+| 19 | `slipped` | node, away `bool`. The bar of a `slip` is away now (past half its height), or back. Sent when it comes to rest, not per frame |
 | 20 | `stands` | node (`scroll` with `rest`), place `u16`. It has come all the way to this place, after `rests` or another place from the engine. Until then the engine keeps every page that can be seen on the way |
 | 21 | `selected` | node (`input`), run `u32`, from `i32`, to `i32`. Sent at most once per message round when the cursor or marked range changes in a non-hidden field that listens (bit 8 of `input` bits), counted in Unicode code points (`0..=2²⁹`). Never sent for a `secret` field or while the text isn't known by the engine. Old runs are dropped by the engine |
 | 22 | `touched` | node, down `bool`, x, y `f32` from the left and the top of the box. `down` false always comes once after `down` true |
@@ -215,8 +215,9 @@ the place on the way `f32` and the value there `f32`.
 
 **A bar that goes along (`slip`).** The renderer adds up how far each upright scroll in the box really moved by a finger, a fling, a wheel or a screen reader's page, and keeps the sum
 between 0 and the height. The stretch at an end moves nothing, and neither do `scroll_to`, `scroll_by`, a place that is restored or other sizes. When no finger is down and
-nothing flies, a sum in between goes to the closer end with a spring (stiffness 1400, damping ratio 0.9), or at once with "remove animations". It goes to 0 when the outermost scroll that moved last,
-or the one that is here now, is at its top, and also when there is none. `slipped` tells the engine the end, so that a renderer that begins anew gets it back.
+nothing flies, a sum in between goes to the closer end with a spring (stiffness 1400, damping ratio 0.9), or at once with "remove animations". With the `stay` flag, it stays
+where the finger leaves it instead, and `slipped` says it is away past half the height. It goes to 0 when it is at the top of the outermost scroll that moved last,
+or the one that is here now, also when there is none, with place 2, or for a screen reader. `slipped` tells the engine whether it is away, so that a renderer that begins anew gets it back.
 
 **An event of a plugin (`event`).** A sensor speaks some times in a second and not in each frame. So the renderer brings what follows it two thirds of the way in 60 ms, and to the
 number itself 420 ms after the last one. Then no frame is drawn any more until the next. It begins at 0, and with "remove animations" it stays there: this is only for the eye. A renderer that

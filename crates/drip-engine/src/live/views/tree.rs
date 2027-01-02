@@ -1769,13 +1769,14 @@ impl Views {
             let height = view.tale.num(line as usize, told::slip::HEIGHT) as f32 * tree.unit();
             let away = view.parts.iter().any(|it| it.line == line && it.of == AWAY);
             let first = view.tale.is_true(line as usize, told::slip::FIRST);
-            if tree.set_slip(node, height, away, first).is_ok() {
+            let stay = view.tale.is_true(line as usize, told::slip::STAY);
+            if tree.set_slip(node, height, away, first, stay).is_ok() {
                 old.retain(|it| *it != node);
                 self.slipping.push(node);
             }
         }
         for node in old {
-            let _ = tree.set_slip(node, 0.0, false, false);
+            let _ = tree.set_slip(node, 0.0, false, false, false);
         }
         for (v, number) in std::mem::take(&mut self.slip_shows) {
             if let Some(node) = self.slip_of(v, number) {

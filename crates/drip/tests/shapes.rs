@@ -383,6 +383,10 @@ view Slipping() {
   box(move_y: away.y) { text(\"bar\") }
   button(\"Show\") { away.show() }
 }
+view Staying() {
+  let away = slip(74, stay: true)
+  box(move_y: away.y) { text(\"stay bar\") }
+}
 view TurnWatcher(s: Scrolled) {
   on s.turned { _ => toast(\"turned\") }
 }
@@ -443,6 +447,11 @@ screen Home() {
       Slipping()
     } else {
       text(\"fallback slip\")
+    }
+    if has slip.stay {
+      Staying()
+    } else {
+      text(\"fallback stay\")
     }
     if has on.back {
       on back { toast(\"stays\") }
@@ -527,6 +536,7 @@ fn main() { open(Home()) }
     assert!(checked.texts.iter().any(|t| t == "fallback back"));
     assert!(checked.texts.iter().any(|t| t == "fallback turned"));
     assert!(checked.texts.iter().any(|t| t == "fallback slip"));
+    assert!(checked.texts.iter().any(|t| t == "fallback stay"));
     assert!(checked.texts.iter().any(|t| t == "fallback least"));
     assert!(checked.texts.iter().any(|t| t == "fallback edges"));
     assert!(checked.texts.iter().any(|t| t == "fallback behind"));

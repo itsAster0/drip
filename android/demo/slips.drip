@@ -7,6 +7,8 @@ state few = false
 state tapped = 0
 state faded = 0
 state redrawn = 0
+state staying = false
+state leading = false
 
 fn shown_too_early(away: Slip) -> int! {
   wait(10ms)
@@ -30,7 +32,7 @@ view Bar() {
 screen Main() {
   let where = scrolled()
   let others = scrolled()
-  let away = slip(if tall { 110 } else { 74 })
+  let away = slip(if tall { 110 } else { 74 }, first: leading, stay: staying)
   column(height: .fill, width: .fill) {
     row(gap: .small) {
       for name, at in ["Long", "Short", "Pair", "Nest", "None"] { button(name) { tab = at } }
@@ -45,6 +47,8 @@ screen Main() {
       button("Again") { redrawn += 1 }
       button("Jump") { where.show(30) }
       button("Other") { go(Other()) }
+      button("Stay") { staying = !staying }
+      button("First") { leading = !leading }
     }
     text("redrawn {redrawn}")
     box(opacity: away.follow([0: 1, 74: 0]), fill: .accent, width: 120, height: 40) {

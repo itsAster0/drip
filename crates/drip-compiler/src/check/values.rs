@@ -2528,6 +2528,7 @@ impl<'a> Checker<'a> {
             ["strokes"] => Some(Ok("strokes".into())),
             ["slip"] => Some(Ok("slip".into())),
             ["slip", "first"] => Some(Ok("slip.first".into())),
+            ["slip", "stay"] => Some(Ok("slip.stay".into())),
             ["drag", "part"] => Some(Ok("drag.part".into())),
             ["pager", "scroll"] => Some(Ok("pager.scroll".into())),
             ["on", "back"] => Some(Ok("on.back".into())),

@@ -13,6 +13,8 @@ internal class Slip(private val box: BoxPart, private val screen: Screen) {
         private set
     var first = false
         private set
+    var stay = false
+        private set
     private var height = 0f
 
     /** What the engine knows. */
@@ -48,11 +50,12 @@ internal class Slip(private val box: BoxPart, private val screen: Screen) {
     }
 
     /** Another height. [to] is 0 to stay where it is, 1 to begin away and 2 to come back. */
-    fun show(new: Float, to: Int, first: Boolean = false) {
+    fun show(new: Float, to: Int, first: Boolean = false, stay: Boolean = false) {
         val old = height
         val wasAway = old > 0 && value >= old
         height = new
         this.first = first
+        this.stay = stay
         if (to == 1) {
             away = true
             spring.stop()
@@ -137,7 +140,9 @@ internal class Slip(private val box: BoxPart, private val screen: Screen) {
         }
         if (!found) last = first
         val page = last
-        go(if (page == null || page.atTop || screen.explored || value <= height / 2) 0f else height)
+        if (screen.explored || page == null || page.atTop) return go(0f)
+        if (stay) return tell(value > height / 2)
+        go(if (value <= height / 2) 0f else height)
     }
 
     private fun go(to: Float) {

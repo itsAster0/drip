@@ -3476,8 +3476,9 @@ pub fn first(self: Scrolled) -> Event<ScrollKey?> { }
 pub type Slip { y: Moving, number: int }
 /// Lets a bar go away while the user reads on, and brings it back with the finger: `let away = slip(74)`. Each upright `scroll` and `list` in the
 /// part around it takes it along, from 0 up to `height`. With `first: true`, the bar takes the finger's way before the scroll moves, in both
-/// directions, and passes what is left on to the scroll. When nothing moves any more, it goes to the end that's closer. At the top of a page it's there.
-pub fn slip(height: num, first: bool = false) -> Slip { }
+/// directions, and passes what is left on to the scroll. When nothing moves any more, it goes to the end that's closer. With `stay: true`, it
+/// rests where the finger leaves it, and comes back at the top of a page. At the top of a page it's there.
+pub fn slip(height: num, first: bool = false, stay: bool = false) -> Slip { }
 // The compiler gives each `slip(..)` a number of its own.
 fn slip_as(number: int) -> Slip { Slip { y: track(5, number, 0, false, [:], 1), number } }
 fn slip_number(of: Slip) -> int { of.number }

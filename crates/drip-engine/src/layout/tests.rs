@@ -1505,6 +1505,7 @@ fn random_change(tree: &mut Tree, rng: &mut Rng, known: &mut Vec<Id>) {
                 rng.pick(&[0.0, 74.0, 110.0]),
                 rng.percent(50),
                 rng.percent(50),
+                rng.percent(50),
             );
             if rng.percent(20) {
                 tree.show_slip(to);
@@ -1632,7 +1633,7 @@ fn noticed(screen: &Screen) -> String {
             (node.kids, node.parent, node.scrolled) = (Vec::new(), None, [0; 2]);
             // Those have numbers of other nodes in them. `check_screen` looks at them.
             (node.follows, node.rest) = (Vec::new(), None);
-            (node.slip, node.slipped, node.slip_first) = (0.0, false, false);
+            (node.slip, node.slipped, node.slip_first, node.slip_stay) = (0.0, false, false, false);
             *out += &format!("{:1$}{node:?}\n", "", depth);
             add(screen, kid, [0; 2], depth + 1, out);
         }
@@ -1696,6 +1697,7 @@ fn check_screen(tree: &Tree, screen: &Screen) {
             assert_eq!(rests, places);
             let slip = paint.moves.as_ref().map(|it| it.slip).unwrap_or_default();
             assert_eq!((shown.slip, shown.slipped), (slip.height, slip.away));
+            assert_eq!((shown.slip_first, shown.slip_stay), (slip.first, slip.stay));
             assert_eq!(
                 shown.says,
                 paint.says.now.as_deref().cloned().unwrap_or_default()
@@ -3555,14 +3557,14 @@ fn a_bar_that_goes_along_is_where_the_renderer_left_it() {
         sized(FILL, FILL),
     );
     assert_eq!(
-        tree.set_slip(list, 74.0, false, false),
+        tree.set_slip(list, 74.0, false, false, false),
         Err(Refused::OtherPart)
     );
     assert_eq!(
-        tree.set_slip(WINDOW, 74.0, false, false),
+        tree.set_slip(WINDOW, 74.0, false, false, false),
         Err(Refused::OtherPart)
     );
-    tree.set_slip(page, 74.0, false, false).unwrap();
+    tree.set_slip(page, 74.0, false, false, false).unwrap();
     let mut screen = Screen::new();
     screen.apply(&tree.present(ruler).unwrap()).unwrap();
     assert_eq!(screen.nodes[&page].slip, 74.0);
@@ -3578,27 +3580,38 @@ fn a_bar_that_goes_along_is_where_the_renderer_left_it() {
     assert!(!screen.nodes.contains_key(&page));
     // Brought back, it goes out once.
     let page = put(&mut tree, WINDOW, Kind::Column, sized(FILL, FILL));
-    tree.set_slip(page, 74.0, true, true).unwrap();
+    tree.set_slip(page, 74.0, true, true, true).unwrap();
     screen.apply(&tree.present(ruler).unwrap()).unwrap();
     assert!(screen.nodes[&page].slipped);
     assert!(screen.nodes[&page].slip_first);
+    assert!(screen.nodes[&page].slip_stay);
+    let mut flags = vec![1, change::SLIP];
+    page.put(&mut flags);
+    74.0f32.put(&mut flags);
+    2u8.put(&mut flags);
+    3u8.put(&mut flags);
+    screen.apply(&flags).unwrap();
+    assert!(!screen.nodes[&page].slipped);
+    assert!(screen.nodes[&page].slip_first);
+    assert!(screen.nodes[&page].slip_stay);
     tree.show_slip(page);
     screen.apply(&tree.present(ruler).unwrap()).unwrap();
     assert!(!screen.nodes[&page].slipped);
     assert!(tree.present(ruler).unwrap().is_empty());
     // Nothing else is allowed on the way to the renderer.
-    for (node, height, place) in [
-        (WINDOW, 1.0f32, 0u8),
-        (page, -1.0, 0),
-        (page, f32::NAN, 0),
-        (page, 1.0, 3),
+    for (node, height, place, flags) in [
+        (WINDOW, 1.0f32, 0u8, 0u8),
+        (page, -1.0, 0, 0),
+        (page, f32::NAN, 0, 0),
+        (page, 1.0, 3, 0),
+        (page, 1.0, 0, 4),
     ] {
         let mut block = vec![1, change::SLIP];
         node.put(&mut block);
         block.extend(height.to_le_bytes());
         place.put(&mut block);
-        false.put(&mut block);
-        assert!(screen.apply(&block).is_err(), "{height} {place}");
+        flags.put(&mut block);
+        assert!(screen.apply(&block).is_err(), "{height} {place} {flags}");
     }
 }
 
