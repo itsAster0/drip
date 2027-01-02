@@ -170,7 +170,7 @@ internal class AudioService : Service() {
         if (one === this) one = null
         session.isActive = false
         stopForeground(STOP_FOREGROUND_REMOVE)
-        runCatching { news.cancel(id) }
+        runCatching { news.cancel(id) }.let {}
         stopSelf()
     }
 

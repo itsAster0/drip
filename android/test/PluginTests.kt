@@ -4039,7 +4039,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             } else {
                 shell("appops set drip.demo android:mock_location allow")
                 main {
-                    runCatching { manager.removeTestProvider("network") }
+                    runCatching { manager.removeTestProvider("network") }.let {}
                     @Suppress("DEPRECATION")
                     manager.addTestProvider("network", true, false, false, false, false, false, false, 1, 2)
                     manager.setTestProviderEnabled("network", true)

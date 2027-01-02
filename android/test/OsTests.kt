@@ -524,7 +524,7 @@ val osTests: List<Pair<String, World.() -> Unit>> = listOf(
                         )
                         socket.getOutputStream().flush()
                     }
-                }
+                }.let {}
             }
         }.apply { isDaemon = true; start() }
         try {
@@ -533,7 +533,7 @@ val osTests: List<Pair<String, World.() -> Unit>> = listOf(
             press("Back")
             until("no trouble") { renderer.view.words().none { it.startsWith("trouble") } }
         } finally {
-            runCatching { http.close() }
+            runCatching { http.close() }.let {}
             serve.join(1000)
         }
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
