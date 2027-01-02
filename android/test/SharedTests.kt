@@ -1016,12 +1016,18 @@ val sharedTests: List<Pair<String, World.() -> Unit>> = listOf(
 
         // 1. 300px move with spring(300, 0.9): old tight epsilons lingered ~484ms; crisp landing settles ~348ms.
         var lastTop = -1f
-        val watcher = android.view.ViewTreeObserver.OnPreDrawListener {
-            flightOf(11)?.let { lastTop = it.curTop }
+        var firstAt1 = 0L
+        var lastAt1 = 0L
+        val watcher1 = android.view.ViewTreeObserver.OnPreDrawListener {
+            flightOf(11)?.let {
+                val now = SystemClock.uptimeMillis()
+                if (firstAt1 == 0L) firstAt1 = now
+                lastAt1 = now
+                lastTop = it.curTop
+            }
             true
         }
-        main { renderer.view.viewTreeObserver.addOnPreDrawListener(watcher) }
-        val start1 = SystemClock.uptimeMillis()
+        main { renderer.view.viewTreeObserver.addOnPreDrawListener(watcher1) }
         onEngine {
             renderer.present(
                 Writer.block()
@@ -1033,15 +1039,25 @@ val sharedTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
         until("first spring flight active") { flightOf(11) != null }
         until("first spring flight settled") { flightOf(11) == null }
-        val elapsed1 = SystemClock.uptimeMillis() - start1
-        main { renderer.view.viewTreeObserver.removeOnPreDrawListener(watcher) }
-        check(elapsed1 in 200L..440L) { "spring(300, 0.9) flight should land crisply without ~0.2s tail, took ${elapsed1}ms" }
+        main { renderer.view.viewTreeObserver.removeOnPreDrawListener(watcher1) }
+        val elapsed1 = lastAt1 - firstAt1
+        check(firstAt1 > 0L && elapsed1 in 200L..440L) { "spring(300, 0.9) flight should land crisply without ~0.2s tail, took ${elapsed1}ms" }
         check(abs(lastTop - 400f) <= 6f) { "no visible jump at handoff: lastTop=$lastTop goal=400" }
         settle()
         same(S_BLUE.toInt(), rawPixels().getPixel(250, 500), "destination rendered cleanly after handoff")
 
         // 2. 100px move with default spring(300, 0.8): old mix=0.001 held flight until ~518ms; crisp landing settles ~367ms.
-        val start2 = SystemClock.uptimeMillis()
+        var firstAt2 = 0L
+        var lastAt2 = 0L
+        val watcher2 = android.view.ViewTreeObserver.OnPreDrawListener {
+            flightOf(12)?.let {
+                val now = SystemClock.uptimeMillis()
+                if (firstAt2 == 0L) firstAt2 = now
+                lastAt2 = now
+            }
+            true
+        }
+        main { renderer.view.viewTreeObserver.addOnPreDrawListener(watcher2) }
         onEngine {
             renderer.present(
                 Writer.block()
@@ -1053,8 +1069,9 @@ val sharedTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
         until("second spring flight active") { flightOf(12) != null }
         until("second spring flight settled") { flightOf(12) == null }
-        val elapsed2 = SystemClock.uptimeMillis() - start2
-        check(elapsed2 in 200L..450L) { "spring(300, 0.8) flight should not linger past visual landing, took ${elapsed2}ms" }
+        main { renderer.view.viewTreeObserver.removeOnPreDrawListener(watcher2) }
+        val elapsed2 = lastAt2 - firstAt2
+        check(firstAt2 > 0L && elapsed2 in 200L..450L) { "spring(300, 0.8) flight should not linger past visual landing, took ${elapsed2}ms" }
         settle()
         same(S_RED.toInt(), rawPixels().getPixel(250, 600), "second destination rendered cleanly after handoff")
     },
