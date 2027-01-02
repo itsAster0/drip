@@ -1130,8 +1130,14 @@ fn a_rule_at_100_stays_in_next_until_widened_or_rolled_back() {
     assert_eq!(shown(&keeper, "main", "list"), Some((3, None)));
     assert_eq!(shown(&keeper, "main", "next"), Some((5, Some(100))));
     assert_eq!(st.channels["main"].behind_since, Some(NOW));
-    assert_eq!(st.channels["main"].behind_days(NOW + 29 * 86_400), None);
-    assert_eq!(st.channels["main"].behind_days(NOW + 35 * 86_400), Some(35));
+    assert_eq!(
+        st.channels["main"].behind_days(NOW + 29 * 86_400, None),
+        None
+    );
+    assert_eq!(
+        st.channels["main"].behind_days(NOW + 35 * 86_400, None),
+        Some(35)
+    );
     // phones outside the old rule still haven't gotten a full release on `.list`!
     let p5b = dev.release(&state(&keeper), 6, 6);
     for (part, bytes) in &p5b.parts {

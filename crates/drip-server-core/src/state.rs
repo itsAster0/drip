@@ -732,7 +732,8 @@ impl Channel {
     }
 
     /// How many whole days phones outside a rule have been behind, once 30 days are reached.
-    pub fn behind_days(&self, now: u64) -> Option<u64> {
+    /// The limit is kept for callers that still pass the old 30-day value.
+    pub fn behind_days(&self, now: u64, _limit: Option<u64>) -> Option<u64> {
         self.going.as_ref()?;
         let since = self.behind_since?;
         let elapsed = now.saturating_sub(since);
