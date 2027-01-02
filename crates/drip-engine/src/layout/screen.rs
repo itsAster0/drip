@@ -52,6 +52,8 @@ pub struct Shown {
     pub selection: Option<(u32, i32, i32)>,
     /// Clip path (and optional target path) for a box.
     pub outline: Option<Outline>,
+    /// Kept drawn above flying `shared` parts while they move.
+    pub above_flights: bool,
 }
 
 pub struct Screen {
@@ -558,6 +560,13 @@ impl Screen {
                 let outline = Outline::get(r)?;
                 node.outline = (!outline.first.is_empty()).then_some(outline);
             }
+            change::ABOVE_FLIGHTS => {
+                if self.window_is_next(r) {
+                    return r.wrong(r.at, "the window can't stay above flights");
+                }
+                let node = self.node(r, &[1, 8])?;
+                node.above_flights = bool::get(r)?;
+            }
             change::COLORS => self.colors = get_short(r)?,
             change::LIGHT => {
                 let flags_at = r.at;
@@ -679,6 +688,7 @@ fn new_node(part: u8) -> Shown {
         slip_first: false,
         selection: None,
         outline: None,
+        above_flights: false,
     }
 }
 

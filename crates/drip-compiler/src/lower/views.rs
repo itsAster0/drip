@@ -568,11 +568,12 @@ impl<'t> Lower<'t> {
             return self.own_part(id, function, call, span);
         }
         let site = self.site(span);
-        // Only a view that has a look, `shared` or `mark` key gets a box for it.
+        // Only a view that has a look, `shared`, `mark` or `above_flights` gets a box for it.
         let dressed = !call.looks.is_empty()
             || call.look.is_some()
             || call.shared.is_some()
             || call.mark.is_some()
+            || call.above_flights.is_some()
             || self.has_look(id);
         if dressed {
             let look = match &call.look {
@@ -621,6 +622,10 @@ impl<'t> Lower<'t> {
                 let slots = self.expr_as(value, &ty);
                 inputs.extend(look_slots(field, slots));
             }
+        }
+        if let Some(value) = &call.above_flights {
+            let slots = self.expr_as(value, &Type::Bool);
+            inputs.extend(look_slots(field::ABOVE_FLIGHTS, slots));
         }
     }
 

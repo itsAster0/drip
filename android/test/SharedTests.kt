@@ -919,6 +919,144 @@ val sharedTests: List<Pair<String, World.() -> Unit>> = listOf(
         at(6, "can't be shared") { share(1, 3, 1, 0) }
         at(10, "table of motions has no 5") { share(1, 2, 5, 0) }
         at(12, "a shared way") { share(1, 2, 1, 2) }
+        at(2, "the window can't") { aboveFlights(0, true) }
+        at(2, "can't stay above flights") { aboveFlights(3, true) }
+        at(6, "a bool can't be 2") { u8(40).i32(1).u8(2) }
+    },
+
+    "shared: above_flights keeps a bar drawn and tappable on top of a crossing flight" to {
+        // 1. Without above_flights, a red shared card crossing a blue bar draws ON TOP of the bar.
+        show {
+            motions(1).timed(1200f, 0f, 0f, 1f, 1f)
+            sBox(0, 1, 0, 0, 0, 1000, 1800, sFilled(S_WHITE))
+            sBox(1, 10, 0, 100, 100, 400, 200, sFilled(S_RED))
+            sBox(1, 20, 1, 0, 500, 1000, 200, sFilled(S_BLUE))
+        }
+        onEngine {
+            renderer.present(
+                Writer.block()
+                    .sBox(1, 11, 0, 100, 900, 400, 200, sFilled(S_RED))
+                    .share(11, 10, 1, 0)
+                    .drop(10)
+                    .take(),
+            )
+        }
+        until("red card crossing over bar without above_flights") {
+            val f = flightOf(11)
+            f != null && f.curTop in 450f..650f
+        }
+        val without = rawPixels()
+        same(S_RED.toInt(), without.getPixel(300, 600), "without above_flights, flight covers bar")
+        until("first flight done") { flightOf(11) == null }
+
+        // 2. With above_flights: true on the bar (plus a nested above_flights translucent child),
+        // the bar draws ON TOP of the crossing flight without double-drawing, and taps on the overlap reach the bar.
+        show {
+            aboveFlights(20, true)
+            hears(20, 1)
+            // Nested above_flights box on the right side (x=600..900) with 50% green over blue bar:
+            // single draw yields ~0xFF00807F, double draw would yield ~0xFF00C040.
+            sBox(20, 21, 0, 600, 0, 300, 200, sFilled(0x8000FF00))
+            aboveFlights(21, true)
+            hears(11, 1)
+        }
+        events.clear()
+        onEngine {
+            renderer.present(
+                Writer.block()
+                    .sBox(1, 12, 0, 100, 100, 400, 200, sFilled(S_RED))
+                    .hears(12, 1)
+                    .share(12, 11, 1, 0)
+                    .drop(11)
+                    .take(),
+            )
+        }
+        until("red card crossing behind above_flights bar") {
+            val f = flightOf(12)
+            f != null && f.curTop in 420f..480f
+        }
+        val during = rawPixels()
+        savePng("shared-above-flights", during)
+        // Inside the bar (y=550) where the red card (curTop=420..480, height=200 -> y=420..680) crosses behind it: BLUE bar wins!
+        same(S_BLUE.toInt(), during.getPixel(300, 550), "above_flights bar stays on top of crossing flight")
+        // Just above the bar (y=485) where the same red card sticks out: RED flight is visible!
+        same(S_RED.toInt(), during.getPixel(300, 485), "crossing flight stays visible outside bar")
+        // Nested above_flights translucent child drawn once (green channel ~128, not ~192 from double-draw).
+        val nestedGreen = (during.getPixel(750, 600) ushr 8) and 0xFF
+        check(nestedGreen in 115..142) { "nested above_flights child should draw once, got green=$nestedGreen" }
+        // Tap inside the overlap region -> bar (node 20) gets the tap, NOT the flying card (node 12)!
+        down(300, 550)
+        SystemClock.sleep(25)
+        up(300, 550)
+        heard("tap 20")
+        same(emptyList<String>(), events.filter { it.startsWith("tap 12") }, "flying card must not steal tap from above_flights bar")
+        // Tap the exposed portion of the flying card above the bar -> flying card (node 12) gets the tap!
+        val cardTapY = main { (flightOf(12)?.curTop?.toInt() ?: 380) + 20 }
+        if (cardTapY < 485) {
+            down(300, cardTapY)
+            SystemClock.sleep(25)
+            up(300, cardTapY)
+            heard("tap 12")
+        }
+        until("second flight done") { flightOf(12) == null }
+        settle()
+        // After flight ends, bar must still render cleanly in its normal parent!
+        val after = rawPixels()
+        same(S_BLUE.toInt(), after.getPixel(300, 550), "bar renders normally after flight finishes")
+    },
+
+    "shared: spring flight lands crisply without a long sub-pixel tail" to {
+        // Motion 1: spring(300, damping: 0.9) -> wire damping = 2 * 0.9 * sqrt(300) = 31.1769
+        // Motion 2: spring(300, damping: 0.8) -> wire damping = 2 * 0.8 * sqrt(300) = 27.7128
+        show {
+            motions(2).spring(300f, 31.1769f).spring(300f, 27.7128f)
+            sBox(0, 1, 0, 0, 0, 1000, 1800, sFilled(S_WHITE))
+            sBox(1, 10, 0, 100, 100, 300, 200, sFilled(S_RED))
+        }
+
+        // 1. 300px move with spring(300, 0.9): old tight epsilons lingered ~484ms; crisp landing settles ~348ms.
+        var lastTop = -1f
+        val watcher = android.view.ViewTreeObserver.OnPreDrawListener {
+            flightOf(11)?.let { lastTop = it.curTop }
+            true
+        }
+        main { renderer.view.viewTreeObserver.addOnPreDrawListener(watcher) }
+        val start1 = SystemClock.uptimeMillis()
+        onEngine {
+            renderer.present(
+                Writer.block()
+                    .sBox(1, 11, 0, 100, 400, 300, 200, sFilled(S_BLUE))
+                    .share(11, 10, 1, 0)
+                    .drop(10)
+                    .take(),
+            )
+        }
+        until("first spring flight active") { flightOf(11) != null }
+        until("first spring flight settled") { flightOf(11) == null }
+        val elapsed1 = SystemClock.uptimeMillis() - start1
+        main { renderer.view.viewTreeObserver.removeOnPreDrawListener(watcher) }
+        check(elapsed1 in 200L..440L) { "spring(300, 0.9) flight should land crisply without ~0.2s tail, took ${elapsed1}ms" }
+        check(abs(lastTop - 400f) <= 6f) { "no visible jump at handoff: lastTop=$lastTop goal=400" }
+        settle()
+        same(S_BLUE.toInt(), rawPixels().getPixel(250, 500), "destination rendered cleanly after handoff")
+
+        // 2. 100px move with default spring(300, 0.8): old mix=0.001 held flight until ~518ms; crisp landing settles ~367ms.
+        val start2 = SystemClock.uptimeMillis()
+        onEngine {
+            renderer.present(
+                Writer.block()
+                    .sBox(1, 12, 0, 100, 500, 300, 200, sFilled(S_RED))
+                    .share(12, 11, 2, 0)
+                    .drop(11)
+                    .take(),
+            )
+        }
+        until("second spring flight active") { flightOf(12) != null }
+        until("second spring flight settled") { flightOf(12) == null }
+        val elapsed2 = SystemClock.uptimeMillis() - start2
+        check(elapsed2 in 200L..450L) { "spring(300, 0.8) flight should not linger past visual landing, took ${elapsed2}ms" }
+        settle()
+        same(S_RED.toInt(), rawPixels().getPixel(250, 600), "second destination rendered cleanly after handoff")
     },
 
     "week: day to week, rapid reversals, next class, row open and tap in week" to {

@@ -102,6 +102,25 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     /** Active shared-element flight drawing this box in the window overlay instead of in its parent. */
     internal var flight: SharedFlight? = null
 
+    /** Kept drawn above flying `shared` parts while they move. */
+    internal var aboveFlights = false
+        set(value) {
+            if (field == value) return
+            field = value
+            if (value) {
+                if (this !in screen.aboveFlights) screen.aboveFlights += this
+            } else {
+                screen.aboveFlights -= this
+            }
+            invalidate()
+            if (screen.flights.isNotEmpty()) screen.root.invalidate()
+        }
+
+    internal val cutsOff get() = look.cutOff
+
+    internal fun outlineContains(x: Float, y: Float): Boolean =
+        outlineClip?.contains(x, y, width, height) != false
+
     init {
         setWillNotDraw(true)
     }
@@ -121,6 +140,9 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
 
     override fun draw(canvas: Canvas) {
         if (flight != null) return
+        if (aboveFlights && screen.flights.isNotEmpty() && !screen.capturing && screen.root.shouldPromoteAboveFlights(this)) {
+            return
+        }
         val clip = outlineClip
         if (clip != null) {
             val boxEffects = effects
@@ -152,6 +174,14 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
     internal fun drawSelfForSnapshot(canvas: Canvas) {
         outlineClip?.let { canvas.clipPath(it.path) }
         if (!willNotDraw()) onDraw(canvas)
+        if (look.cutOff) {
+            if (stale) refresh()
+            canvas.clipPath(inside)
+        }
+    }
+
+    internal fun clipChildrenForSnapshot(canvas: Canvas) {
+        outlineClip?.let { canvas.clipPath(it.path) }
         if (look.cutOff) {
             if (stale) refresh()
             canvas.clipPath(inside)
@@ -1213,6 +1243,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover, Foll
         strokes = null
         flight?.cancel()
         flight = null
+        aboveFlights = false
         effects?.clear()
         effects = null
         effectFollowed = 0

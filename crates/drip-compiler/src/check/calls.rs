@@ -1,7 +1,8 @@
 //! Calls: which declaration is meant, and which value goes to which input.
 
 use super::marks::{
-    ANSWER, BACK, CALLS, CLOSE, CURRENT, FORGET, HAPPEN, MARK, Means, OPEN, SHADER, SHARED,
+    ABOVE_FLIGHTS, ANSWER, BACK, CALLS, CLOSE, CURRENT, FORGET, HAPPEN, MARK, Means, OPEN, SHADER,
+    SHARED,
 };
 use super::names::Found;
 use super::values::{Head, OF_THEME, Role, a, capital, expr, wrong};
@@ -47,6 +48,7 @@ struct Given {
     look: Option<Box<Expr>>,
     shared: Option<Box<Expr>>,
     mark: Option<Box<Expr>>,
+    above_flights: Option<Box<Expr>>,
 }
 
 #[derive(Clone, Copy)]
@@ -126,6 +128,7 @@ fn call(to: Target, given: Given, scope: Option<Box<Expr>>, span: Span) -> Expr 
         look: given.look,
         shared: given.shared,
         mark: given.mark,
+        above_flights: given.above_flights,
         does: Does {
             fails,
             ..Does::default()
@@ -144,6 +147,7 @@ fn simple(result: Type, inputs: Vec<Option<Expr>>) -> Given {
         look: None,
         shared: None,
         mark: None,
+        above_flights: None,
     }
 }
 
@@ -1597,7 +1601,8 @@ impl<'a> Checker<'a> {
             let role = Role::Input("", shown);
             given[0] = Some(self.fit(me, &types[0], role));
         }
-        let (mut looks, mut look, mut shared, mut mark) = (vec![], None, None, None);
+        let (mut looks, mut look, mut shared, mut mark, mut above_flights) =
+            (vec![], None, None, None, None);
         // Only a `phone` can also do without its block.
         let of_phone = sig.owner == Some(self.known.phone);
         let content = types.iter().position(|ty| of_phone && *ty == Type::View);
@@ -1657,6 +1662,17 @@ impl<'a> Checker<'a> {
                             self.given_twice(name);
                         } else if let Some(view) = sig.view {
                             mark = self.mark_arg(view, shown, name, &arg.value).map(Box::new);
+                        }
+                    }
+                    None if sig.view.is_some() && name.text == "above_flights" => {
+                        self.mark(name.span, || Means::Word(ABOVE_FLIGHTS));
+                        if above_flights.is_some() {
+                            good = false;
+                            self.given_twice(name);
+                        } else if let Some(view) = sig.view {
+                            above_flights = self
+                                .above_flights_input(view, shown, name, &arg.value)
+                                .map(Box::new);
                         }
                     }
                     None if sig.view.is_some() && self.look_field(&name.text).is_some() => {
@@ -1912,6 +1928,7 @@ impl<'a> Checker<'a> {
             look,
             shared,
             mark,
+            above_flights,
         }
     }
 
@@ -2009,6 +2026,13 @@ impl<'a> Checker<'a> {
                     ty: "text or int".into(),
                     kind: "value",
                 });
+                if !fits.iter().any(|it| it.name == "above_flights") {
+                    fits.push(crate::at::Fit {
+                        name: "above_flights".into(),
+                        ty: "bool".into(),
+                        kind: "value",
+                    });
+                }
             }
             if c.can_mark(view) && !fits.iter().any(|it| it.name == "mark") {
                 fits.push(crate::at::Fit {
@@ -2135,6 +2159,26 @@ impl<'a> Checker<'a> {
                 value.span,
                 format!("`shared` needs a `text` or an `int`, not {}", a(&got)),
                 "pass a text or whole-number key, such as the item's `id`",
+            );
+            return None;
+        }
+        Some(expr)
+    }
+
+    fn above_flights_input(
+        &mut self,
+        view: Id,
+        shown: &str,
+        name: &tree::Name,
+        value: &'a tree::Expr,
+    ) -> Option<Expr> {
+        let expr = self.value(value, &Type::Bool, Role::Input("above_flights", shown));
+        if !self.can_share(view) {
+            self.error(
+                "E020",
+                name.span,
+                format!("`above_flights` works on a box or view, not on `{shown}`"),
+                "put `box(above_flights: true) { .. }` around it",
             );
             return None;
         }

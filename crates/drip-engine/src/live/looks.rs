@@ -732,13 +732,13 @@ impl Looks {
         }))
     }
 
-    /// Reads the fields among these inputs. One whose value has another type isn't set. Gives the keys for `shared` and `mark` when they are there.
+    /// Reads the fields among these inputs. One whose value has another type isn't set. Gives the keys for `shared` and `mark` and whether `above_flights` is set.
     pub fn read<'t>(
         &mut self,
         inputs: impl Iterator<Item = (u16, Told<'t>)>,
         set: &mut Set,
-    ) -> (Option<String>, Option<String>) {
-        let mut keys = (None, None);
+    ) -> (Option<String>, Option<String>, bool) {
+        let mut keys = (None, None, false);
         let mut slots: Slots = [Told::Nil; SLOTS as usize];
         let mut inputs = inputs
             .filter_map(|(at, told)| Some((look_of(at)?, told)))
@@ -751,6 +751,7 @@ impl Looks {
             match field.id {
                 field::SHARED => keys.0 = key(slots[0]),
                 field::MARK => keys.1 = key(slots[0]),
+                field::ABOVE_FLIGHTS => keys.2 = matches!(slots[0], Told::Bool(true)),
                 id => set.0[usize::from(id)] = self.value_of(id, &slots),
             }
             slots.fill(Told::Nil);

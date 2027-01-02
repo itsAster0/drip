@@ -185,6 +185,7 @@ class Writer {
 
     fun tip(node: Int, words: String) = u8(24).i32(node).text(words)
     fun carries(node: Int, words: String) = u8(36).i32(node).text(words)
+    fun aboveFlights(node: Int, above: Boolean) = u8(40).i32(node).bool(above)
 
     fun share(to: Int, from: Int, motion: Int = 0, along: Int = 0) = u8(25).i32(to).i32(from).u16(motion).u8(along)
 

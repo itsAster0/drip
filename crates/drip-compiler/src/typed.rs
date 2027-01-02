@@ -881,6 +881,8 @@ pub struct Call {
     pub shared: Option<Box<Expr>>,
     /// `mark: key` at a view call: names this part so `scroll.show(key)` can scroll to it.
     pub mark: Option<Box<Expr>>,
+    /// `above_flights: bool` at a view call: keeps this box above flying `shared` parts.
+    pub above_flights: Option<Box<Expr>>,
     pub does: Does,
 }
 

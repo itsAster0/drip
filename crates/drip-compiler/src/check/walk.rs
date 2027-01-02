@@ -96,6 +96,9 @@ macro_rules! walk {
                     if let Some(mark) = &$($m)? call.mark {
                         f($part::Expr(mark));
                     }
+                    if let Some(above_flights) = &$($m)? call.above_flights {
+                        f($part::Expr(above_flights));
+                    }
                 }
                 ExprKind::Record { from, fields, .. } => {
                     if let Some(from) = from {

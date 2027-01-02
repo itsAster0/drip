@@ -2741,6 +2741,7 @@ impl<'a> Checker<'a> {
             look: None,
             shared: None,
             mark: None,
+            above_flights: None,
             does: Does::default(),
         };
         expr(ExprKind::Call(call), result, span)

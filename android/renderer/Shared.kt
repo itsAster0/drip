@@ -113,6 +113,7 @@ internal fun drawChildrenSnapshot(group: ViewGroup, canvas: Canvas) {
         if (sx != 1f || sy != 1f) canvas.scale(sx, sy, child.pivotX, child.pivotY)
         val rot = child.rotation
         if (rot != 0f) canvas.rotate(rot, child.pivotX, child.pivotY)
+        child.clipBounds?.let(canvas::clipRect)
         if (alpha < 0.999f) {
             @Suppress("DEPRECATION")
             canvas.saveLayerAlpha(0f, 0f, child.width.toFloat(), child.height.toFloat(), (alpha * 255f + 0.5f).toInt().coerceIn(0, 255))
@@ -278,6 +279,9 @@ internal class SharedFlight(
         target.snapshotLook(toNumbers, toColours)
         target.flight = this
         screen.flights += this
+        if (screen.flights.size == 1 && screen.aboveFlights.isNotEmpty()) {
+            for (i in screen.aboveFlights.indices) screen.aboveFlights[i].invalidate()
+        }
         target.invalidate()
         screen.root.invalidate()
         if (source != null) {
@@ -307,7 +311,7 @@ internal class SharedFlight(
         goal[MIX] = 1f
         speed[MIX] = 0f
         start.copyInto(raw)
-        val run = MotionRun(screen.movers, motion, start, goal, speed, FLIGHT_EPS, ::apply)
+        val run = MotionRun(screen.movers, motion, start, goal, speed, FLIGHT_EPS, FLIGHT_VEL_SCALE, ::apply)
         moving = run
         run.start()
     }
@@ -330,6 +334,9 @@ internal class SharedFlight(
 
     private fun cleanup() {
         screen.flights -= this
+        if (screen.flights.isEmpty() && screen.aboveFlights.isNotEmpty()) {
+            for (i in screen.aboveFlights.indices) screen.aboveFlights[i].invalidate()
+        }
         if (target.flight === this) target.flight = null
         if (source != null) {
             screen.back.shared--
@@ -604,12 +611,20 @@ internal class SharedFlight(
 
     companion object {
         const val MIX = 4 + Look.COUNT
+        private const val FLIGHT_VEL_SCALE = 1.5f
 
+        /**
+         * Flights draw in the window overlay until settled, so hand back to the normal parent as soon as bounds are
+         * within 1 px, opacity/crossfade within ~1.5-2%, and velocity is near rest, avoiding a long sub-pixel tail.
+         */
         private val FLIGHT_EPS = FloatArray(MIX + 1) {
-            when {
-                it < 4 -> 0.5f
-                it < MIX -> BoxPart.LOOK_EPS[it - 4]
-                else -> 0.001f
+            when (it) {
+                0, 1, 2, 3 -> 1.0f
+                4 + Look.ANGLE, 4 + Look.TURN -> 0.25f
+                4 + Look.OPACITY -> 0.015f
+                4 + Look.SCALE -> 0.005f
+                MIX -> 0.02f
+                else -> 1.0f
             }
         }
     }

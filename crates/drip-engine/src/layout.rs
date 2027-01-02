@@ -409,6 +409,8 @@ struct Paint {
     effects: Field<Vec<Effect>>,
     /// Clip path (and optional target path) for a box, sent in change 37 (`outline`).
     outline: Field<Option<Box<Outline>>>,
+    /// Kept drawn above flying `shared` parts while they move, sent in change 40 (`above_flights`).
+    above_flights: Field<bool>,
     motion: u16,
     ways: Ways,
     /// What it follows, and where it rests. Few have any.
@@ -829,6 +831,7 @@ impl Tree {
             selection: Field::new(None),
             effects: Field::new(Vec::new()),
             outline: Field::new(None),
+            above_flights: Field::new(false),
             motion: 0,
             ways: Ways::default(),
             moves: None,
@@ -1251,6 +1254,7 @@ impl Tree {
             || !paint.effects.now.is_empty()
             || self.captures.iter().any(|it| it.1 == self.nodes[n].id)
             || paint.outline.now.is_some()
+            || paint.above_flights.now
             || paint.ways.any()
             || paint.moves.is_some()
             || paint.motion != 0
@@ -1781,6 +1785,18 @@ impl Tree {
             if was != now {
                 self.shown_or_not(id);
             }
+        }
+        Ok(())
+    }
+
+    /// Keeps this box drawn above flying `shared` parts while they move.
+    pub fn set_above_flights(&mut self, id: Id, above: bool) -> Result<(), Refused> {
+        let n = self.known(id)?;
+        if id == WINDOW || matches!(self.nodes[n].kind, None | Some(Kind::Scroll { .. })) {
+            return Err(Refused::OtherPart);
+        }
+        if self.paint[n].above_flights.set(above) {
+            self.shown_or_not(id);
         }
         Ok(())
     }

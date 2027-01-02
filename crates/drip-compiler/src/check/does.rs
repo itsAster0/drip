@@ -1035,6 +1035,9 @@ impl<'t> Scan<'_, '_, 't> {
         if let Some(mark) = &call.mark {
             self.value(mark, place);
         }
+        if let Some(above_flights) = &call.above_flights {
+            self.value(above_flights, place);
+        }
         // `items.push(x)` changes what is before the dot.
         if c.decls[id].file == c.language && function.result == Type::Nil && is_fn {
             let first = function.inputs.first();

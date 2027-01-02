@@ -469,11 +469,15 @@ fields! {
     EFFECTS 52 "effects" NUMS;
     CUT_TOP 53 "cut_top" MOVING;
     CUT_BOTTOM 54 "cut_bottom" MOVING;
+    ABOVE_FLIGHTS 55 "above_flights" BOOL;
 }
 
 /// Whether it's a field of `Look`, and not what a call says besides. New ones go to the end, so they stand behind those.
 pub const fn is_look(field: u16) -> bool {
-    (field as usize) < FIELDS.len() && field != field::SHARED && field != field::MARK
+    (field as usize) < FIELDS.len()
+        && field != field::SHARED
+        && field != field::MARK
+        && field != field::ABOVE_FLIGHTS
 }
 
 /// The slots of [`field::FILL`].
@@ -529,6 +533,9 @@ impl Thing {
     pub fn may_leave_out(&self, at: u16, before: Option<u16>) -> bool {
         match look_of(at).filter(|_| self.dressed) {
             Some((field, _)) => {
+                if field.id == field::ABOVE_FLIGHTS {
+                    return true;
+                }
                 let set = before.and_then(look_of);
                 set.is_some_and(|it| it.0.id == field.id) && self.kind(at) != Some(Kind::Any)
             }
@@ -646,6 +653,8 @@ mod tests {
         assert!(button.may_leave_out(width[1], Some(width[0])));
         // Whatever these are, the engine has to hear of it.
         assert!(!button.may_leave_out(slot(field::MARK, 0), None));
+        assert!(button.may_leave_out(slot(field::ABOVE_FLIGHTS, 0), None));
+        assert!(!is_look(field::ABOVE_FLIGHTS));
         let phone = thing("draw.phone").unwrap();
         assert!(!phone.may_leave_out(VALUES, Some(phone::CLASS)));
         assert!(!thing("draw.item").unwrap().may_leave_out(0, None));
