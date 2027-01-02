@@ -400,8 +400,8 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         shot("failed")
         check(spoken().any { it.className == "android.widget.Button" && it.text?.toString()?.lowercase() == "try again" }) { "no button" }
         check(DemoActivity.troubles.any { "the app has no screen after a bug Range" in it }) { "${DemoActivity.troubles}" }
-        // The plugin was there before the first event, and heard of all in its order.
-        val heard = Heard.all.toList().run { drop(lastIndexOf("ready")) }
+        // The plugin was there before the first event, and heard of all in its order (lower-RAM devices also log a memory cap notice).
+        val heard = Heard.all.toList().run { drop(lastIndexOf("ready")) }.filterNot { it.startsWith("said Memory lowered to ") }
         same(listOf("ready", "said start 1", "the wait took true"), heard.dropLast(1), "$heard")
         check(Regex("bug Range( \\d+:\\d+)+ in \"\"").matches(heard.last())) { heard.last() }
         // In an app of a developer it says more.

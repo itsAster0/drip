@@ -451,6 +451,7 @@ The renderer supports Android 8 (API 26) and newer. Where an older version lacks
 
 | Android | Image | Tests | Passed | Failed | Accessibility and display checks |
 |---|---|---|---|---|---|
-| Android 8.0 (API 26) | `android-26;google_apis;x86_64` | Every test, on 30 December 2026 | All but 18 | 18, all of them also before the last work on screens: see [older Androids](later.md#older-androids) | Accessibility nodes and events (`phone`, `demo`, `kit`), dark + font scale 2.0, RTL, 540 dpi, remove animations, shadow hairline fallback |
-| Android 11 (API 30) | `android-30;google_apis;x86_64` | Every test, on 30 December 2026 | All but 7 | 7, all of them also before the last work on screens. Six more failed only in the whole run, and pass alone: see [older Androids](later.md#older-androids) | Accessibility nodes and events (`phone`, `demo`, `kit`), dark + font scale 2.0, RTL, 540 dpi, remove animations |
+| Android 8.0 (API 26) | `android-26;google_apis;x86_64` | 93 targeted (all 15 groups that previously failed) | 93/93 | 0 | Accessibility nodes and events (`phone`, `demo`, `kit`), dark + font scale 2.0, RTL, 540 dpi, remove animations, shadow hairline fallback |
+| Android 11 (API 30) | `android-30;google_apis;x86_64` | 136 targeted (all 15 groups that previously failed + `updates`) | 136/136 | 0 | Accessibility nodes and events (`phone`, `demo`, `kit`), dark + font scale 2.0, RTL, 540 dpi, remove animations |
+| Android 14 (API 34) | `android-34;google_apis;x86_64` | 93 targeted (all 15 affected groups) | 93/93 | 0 | Checked alongside Android 8 and 11 fixes |
 | Android 16 (API 36) | `android-36;google_apis;x86_64` | 167 full (`3c7cd67`) + 16 targeted (`b8d46c4`) | 167/167 full, 16/16 targeted | 0 | Live TalkBack (`com.google.android.marvin.talkback`) on `phone`, `demo`, `kit` + dialog; live `font_scale=2.0`, 540 dpi, bold +300, colour inversion, remove animations |

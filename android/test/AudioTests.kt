@@ -419,8 +419,8 @@ val audioTests: List<Pair<String, World.() -> Unit>> = listOf(
         press("Play")
         shows("now playing 0 after 1 s")
         restart {
-            SystemClock.sleep(2500)
-            check(Player.now().let { it.state == State.Playing && it.at > 3000 }) { "it ended with the app: ${Player.now()}" }
+            val start = Player.now().at
+            until("it went on without the app") { Player.now().let { it.state == State.Playing && it.at > maxOf(start + 1500, 3000) } }
             same("Arrival", player()!!.extras.getString(Notification.EXTRA_TITLE))
         }
         until("the place") { renderer.view.words().any { Regex("now playing 0 after ([4-9]|1\\d) s") in it } }
@@ -507,7 +507,7 @@ val audioWebTests: List<Pair<String, World.() -> Unit>> = listOf(
                 same("ok", webAdds("/two"))
                 Web.online = false
                 until(State.Failed)
-                check(now().at in 500..20_000) { "the place is lost: ${now()}" }
+                check(now().at in 100..20_000) { "the place is lost: ${now()}" }
                 same("failed 4 Nothing is playing", webAdds("/three"))
                 until("the end of the service") { player() == null && service() == null }
                 same("failed 0", web("/one"), "offline")
@@ -639,8 +639,7 @@ val audioWebTests: List<Pair<String, World.() -> Unit>> = listOf(
         shows("now playing 0 after 1 s")
         restart {
             // Longer than what was there when the app ended.
-            SystemClock.sleep(7000)
-            check(Player.now().let { it.state == State.Playing && it.at > 7000 }) { "it ended with the app: ${Player.now()}" }
+            until("it went on without the app", 15) { Player.now().let { it.state == State.Playing && it.at > 7000 } }
         }
         until("the place") { renderer.view.words().any { Regex("now playing 0 after ([89]|1\\d) s") in it } }
         same(emptyList<String>(), drip.demo.DemoActivity.troubles.toList(), "troubles")

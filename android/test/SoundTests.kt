@@ -14,13 +14,25 @@ val soundTests: List<Pair<String, World.() -> Unit>> = listOf(
         val notifications = activity.getSystemService(NotificationManager::class.java)
         val mode = audio.ringerMode
         val access = notifications.isNotificationPolicyAccessGranted
+        val dndPackages = if (!access && android.os.Build.VERSION.SDK_INT < 28) {
+            shell("settings get secure enabled_notification_policy_access_packages")
+        } else null
         val effects = shell("settings get system sound_effects_enabled")
         fun ring(value: Int) {
             audio.ringerMode = value
             until("ringer mode $value") { audio.ringerMode == value }
         }
         try {
-            if (!access) shell("cmd notification allow_dnd drip.demo")
+            if (!access) {
+                if (android.os.Build.VERSION.SDK_INT >= 28) {
+                    shell("cmd notification allow_dnd drip.demo")
+                } else {
+                    val base = dndPackages?.takeIf { it.isNotEmpty() && it != "null" }
+                    val updated = if (base == null) "drip.demo" else "$base:drip.demo"
+                    shell("settings put secure enabled_notification_policy_access_packages $updated")
+                    until("DND policy access") { notifications.isNotificationPolicyAccessGranted }
+                }
+            }
             shell("settings put system sound_effects_enabled 1")
             ring(AudioManager.RINGER_MODE_NORMAL)
             until("window focus") { activity.hasWindowFocus() }
@@ -56,7 +68,15 @@ val soundTests: List<Pair<String, World.() -> Unit>> = listOf(
         } finally {
             main { app.visibility(false) }
             audio.ringerMode = mode
-            if (!access) shell("cmd notification disallow_dnd drip.demo")
+            if (!access) {
+                if (android.os.Build.VERSION.SDK_INT >= 28) {
+                    shell("cmd notification disallow_dnd drip.demo")
+                } else if (dndPackages == null || dndPackages == "null" || dndPackages.isEmpty()) {
+                    shell("settings delete secure enabled_notification_policy_access_packages")
+                } else {
+                    shell("settings put secure enabled_notification_policy_access_packages $dndPackages")
+                }
+            }
             if (effects == "null") shell("settings delete system sound_effects_enabled")
             else shell("settings put system sound_effects_enabled $effects")
         }

@@ -136,9 +136,10 @@ class World(val runner: Runner, private val app: String?) {
     }
 
     /** Android begins again with a new activity, as after a change of the phone's settings. */
-    fun recreate() {
+    fun recreate(between: () -> Unit = {}) {
         val monitor = runner.addMonitor(drip.demo.DemoActivity::class.java.name, null, false)
         main { activity.recreate() }
+        between()
         activity = monitor.waitForActivityWithTimeout(20_000) as? drip.demo.DemoActivity ?: throw Wrong("no new activity")
         runner.removeMonitor(monitor)
         renderer = main { activity.renderer }
@@ -289,14 +290,19 @@ class World(val runner: Runner, private val app: String?) {
     fun up(x: Int, y: Int) = touch(MotionEvent.ACTION_UP, x.toFloat(), y.toFloat())
     /** It rests at the end, unless something should fly on. Android guesses a little ahead of a finger that moves. */
     fun move(fromX: Int, fromY: Int, toX: Int, toY: Int, steps: Int = 10, rest: Boolean = true) {
-        for (i in 1..steps) {
+        val count = if (rest) maxOf(steps, 20) else steps
+        for (i in 1..count) {
             SystemClock.sleep(10)
-            touch(MotionEvent.ACTION_MOVE, fromX + (toX - fromX) * i / steps.toFloat(), fromY + (toY - fromY) * i / steps.toFloat())
+            val t = i / count.toFloat()
+            // Ease out when coming to rest so Android's 5 ms input resampler doesn't overshoot past the end and snap back.
+            val p = if (rest) 1f - (1f - t) * (1f - t) else t
+            touch(MotionEvent.ACTION_MOVE, fromX + (toX - fromX) * p, fromY + (toY - fromY) * p)
         }
         // Android keeps its guess for a finger that doesn't move at all, and no real one is that still.
         if (rest) for (i in 1..20) {
             SystemClock.sleep(10)
-            touch(MotionEvent.ACTION_MOVE, toX + i % 2f, toY + i % 2f)
+            val wiggle = (i % 2) * 0.2f
+            touch(MotionEvent.ACTION_MOVE, toX + wiggle, toY + wiggle)
         }
     }
 
@@ -391,6 +397,9 @@ class World(val runner: Runner, private val app: String?) {
             }
             matches
         }
+        // WindowManager keeps the display frozen briefly during rotation and drops touches until unfrozen.
+        runner.uiAutomation.waitForIdle(500, 5000)
+        SystemClock.sleep(400)
     }
 
     /**

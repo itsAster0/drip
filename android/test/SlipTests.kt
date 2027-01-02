@@ -348,10 +348,10 @@ internal val slipTests: List<Pair<String, World.() -> Unit>> = listOf(
         press("Stay")
         val page = page("Line 1")
         finger(page).run {
-            go(30, rest = false)
+            go(30)
+            still()
             val at = slipped()
             check(at in 25f..35f) { "before the finger lifted it was at $at" }
-            still()
             up()
             rests(at, "a staying bar")
         }
@@ -364,23 +364,23 @@ internal val slipTests: List<Pair<String, World.() -> Unit>> = listOf(
         until("stay and first") { owner.slip?.stay == true && owner.slip?.first == true }
         val page = page("Line 1")
         val finger = finger(page)
-        finger.go(200, rest = false)
+        finger.go(200)
         finger.still()
         finger.up()
         rests(74f, "hidden before scrolling back")
         val scrolled = main { page.scrollY }
         check(scrolled > 30 * unit()) { "the page only went to $scrolled" }
         finger(page).run {
-            go(-30, rest = false)
+            go(-30)
+            still()
             val partway = slipped()
             check(partway > 5f && partway < 69f) { "dragging back put the bar at $partway" }
-            still()
             up()
             rests(partway, "partway back")
         }
         same(scrolled, main { page.scrollY }, "the page stayed while the bar came back")
         finger(page).run {
-            go(-300, rest = false)
+            go(-300)
             still()
             up()
         }
@@ -392,10 +392,10 @@ internal val slipTests: List<Pair<String, World.() -> Unit>> = listOf(
         press("Stay")
         val page = page("Line 1")
         val finger = finger(page)
-        finger.go(30, rest = false)
+        finger.go(30)
+        finger.still()
         val at = slipped()
         check(at in 25f..35f) { "before the finger lifted it was at $at" }
-        finger.still()
         finger.up()
         rests(at, "before a show")
         press("Show")
