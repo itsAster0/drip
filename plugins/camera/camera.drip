@@ -27,6 +27,10 @@ pub settings {
   max_width: int = 1920 from 1 to 8192
   /// Prefer camera heights up to this many pixels.
   max_height: int = 1080 from 1 to 8192
+  /// Longest video recording.
+  video_duration: duration = 60s from 1s to 1h
+  /// Largest video file.
+  video_bytes: size = 100 MB from 4 KB to 512 MB
 }
 
 /// Which camera lens to open.
@@ -50,6 +54,35 @@ pub type Photo {
   mime: text
   size: int
   image: private Image
+}
+
+/// A recorded MP4 in the app's private cache.
+pub type Video {
+  name: text
+  mime: text
+  size: int
+  file: private Image
+}
+
+/// How a video is recorded.
+pub type VideoLimits {
+  duration: duration = settings.video_duration
+  bytes: int = settings.video_bytes
+  cache: int = settings.cache
+  reserve: int = settings.reserve
+}
+
+/// Range of zoom ratios for one lens.
+pub type Zoom {
+  min: num
+  max: num
+}
+
+/// Range of exposure compensation for one lens, in steps of `step` EV.
+pub type Exposure {
+  min: int
+  max: int
+  step: num
 }
 
 /// Words shown by `camera.scan()`, with English defaults so an app in another language can override them.
@@ -103,6 +136,12 @@ pub effect Camera {
   ) -> Photo?!
   /// Whether that lens has a flash unit usable as a torch. Needs no permission.
   has_torch(facing: Facing = .Back) -> bool
+  /// Zoom ratio range for that lens. Needs no permission.
+  zoom_range(facing: Facing = .Back) -> Zoom
+  /// Exposure compensation range for that lens. Needs no permission.
+  exposure_range(facing: Facing = .Back) -> Exposure
+  /// Asks for microphone permission so video can record sound. Fails with `.Denied` on refusal.
+  allow_audio() -> nil!
   on code: Code
   on state: State
 }
@@ -113,16 +152,24 @@ fn no_code(code: Code) { }
 
 fn no_state(state: State) { }
 
+fn no_video(video: Video?) { }
+
 /// Live camera picture to place inside your own screen, sized and clipped by the box or stack around it.
 /// Call `Camera.allow()` before showing it, or handle `.Denied` in `on_state`.
 pub view preview(
   facing: Facing = .Back,
   torch: bool = false,
+  zoom: num = 1.0,
+  exposure: int = 0,
   paused: bool = false,
   kinds: [Kind] = [.Qr],
   reading: Reading = Reading { },
+  recording: bool = false,
+  audio: bool = false,
+  video_limits: VideoLimits = VideoLimits { },
   on_state: (State) -> nil = no_state,
-  on_code: (Code) -> nil = no_code
+  on_code: (Code) -> nil = no_code,
+  on_video: (Video?) -> nil = no_video
 ) {
   on Camera.code { seen =>
     if !paused && kinds.has(seen.kind) { on_code(seen) }
@@ -132,11 +179,17 @@ pub view preview(
     "CameraPreview",
     facing:,
     torch:,
+    zoom:,
+    exposure:,
     paused:,
     kinds:,
     reading:,
+    recording:,
+    audio:,
+    video_limits:,
     on_state:,
     on_code:,
+    on_video:,
     width: .fill,
     height: .fill
   )
@@ -214,11 +267,15 @@ test answer Camera {
     limits: Limits
   ) -> Photo?! { nil }
   has_torch(facing: Facing) -> bool { true }
+  zoom_range(facing: Facing) -> Zoom { Zoom { min: 1, max: 1 } }
+  exposure_range(facing: Facing) -> Exposure { Exposure { min: 0, max: 0, step: 0 } }
+  allow_audio() -> nil! { }
 }
 
 pub fn sim_camera(s: Sim) {
   s.errors(Camera.allow, [.Denied])
   s.errors(Camera.photo, [.Denied, .Full, .Failed("No photo was taken")])
+  s.errors(Camera.allow_audio, [.Denied])
   s.event(Camera.code, Code { kind: .Qr, text: "https://in.example/item/1" })
   s.event(Camera.code, Code { kind: .Ean13, text: "4006381333931" })
   s.event(Camera.state, .Ready)

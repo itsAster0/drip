@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Rect
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
@@ -60,12 +61,23 @@ import plugin.camera.Facing
 import plugin.camera.FrameSlot
 import plugin.camera.Kind
 import plugin.camera.Limits
-import plugin.camera.Reading
 import plugin.camera.PhotoKind
 import plugin.camera.PhotoShelf
 import plugin.camera.QrReader
 import plugin.camera.QrReedSolomon
 import plugin.camera.QrTables
+import plugin.camera.Reading
+import plugin.camera.State
+import plugin.camera.Video
+import plugin.camera.VideoLimits
+import plugin.camera.VideoShelf
+import plugin.camera.clampExposure
+import plugin.camera.clampZoom
+import plugin.camera.cropRegionForZoom
+import plugin.camera.exposureBoundsOf
+import plugin.camera.queryExposure
+import plugin.camera.queryZoom
+import plugin.camera.zoomBoundsOf
 
 /** Mini test-only QR encoder (ISO/IEC 18004) to test versions 1..40, all EC levels and all 4 modes on-device. */
 private object TestQrEncoder {
@@ -577,6 +589,28 @@ private val reading = Reading(
     interval = 67, cooldown = 2000, confirm = 1000, remember = 32, retries = 3, retry = 1000,
     frame_width = 1280, frame_height = 720, max_width = 1920, max_height = 1080,
 )
+private val videoLimits = VideoLimits(
+    duration = 60_000L,
+    bytes = 100L shl 20,
+    cache = 200L shl 20,
+    reserve = 2L shl 20,
+)
+
+private fun CameraPreview.showForTest(
+    facing: Facing = Facing.Back,
+    torch: Boolean = false,
+    zoom: Double = 1.0,
+    exposure: Long = 0L,
+    paused: Boolean = false,
+    kinds: List<Kind> = listOf(Kind.Qr),
+    read: Reading = reading,
+    recording: Boolean = false,
+    audio: Boolean = false,
+    limits: VideoLimits = videoLimits,
+    onState: (State) -> Unit = {},
+    onCode: (Code) -> Unit = {},
+    onVideo: (Video?) -> Unit = {},
+) = show(facing, torch, zoom, exposure, paused, kinds, read, recording, audio, limits, onState, onCode, onVideo)
 
 val cameraTests: List<Pair<String, World.() -> Unit>> = listOf(
     "camera_reader: QR v1-40, all EC & modes, distortions, 1D barcodes, dedup and random-byte fuzz" to {
@@ -962,6 +996,7 @@ val cameraTests: List<Pair<String, World.() -> Unit>> = listOf(
         val photoKind = Kinds.maybe(PhotoKind)
         check(deniedScript.askTries(Kinds.nil, deniedCam::allow).startsWith("true,2")) { "allow without permission must fail .Denied" }
         check(deniedScript.askTries(photoKind) { deniedCam.photo(it, Facing.Back, 0L, 0L, photos) }.startsWith("true,2")) { "photo without permission must fail .Denied" }
+        check(deniedScript.askTries(Kinds.nil, deniedCam::allow_audio).startsWith("true,2")) { "allow_audio without permission must fail .Denied" }
         // has_torch works without CAMERA permission.
         val torchAns = deniedScript.askCall(Kinds.bool) { deniedCam.has_torch(it, Facing.Back) }
         check(torchAns == "true" || torchAns == "false") { "has_torch returned $torchAns" }
@@ -1016,6 +1051,71 @@ val cameraTests: List<Pair<String, World.() -> Unit>> = listOf(
         script.app.activity = activity
         val cam = CameraAnswer(script.app)
         same("false,0,null,", script.askTries(Kinds.nil, cam::allow))
+        same("false,0,null,", script.askTries(Kinds.nil, cam::allow_audio))
+
+        // Zoom and exposure clamping, crop fallback, and range normalization.
+        run {
+            val ratioBounds = zoomBoundsOf(8f, 1f, 4f, true)
+            same(1f, ratioBounds.min, "zoom min")
+            same(4f, ratioBounds.max, "zoom max capped by range")
+            same(true, ratioBounds.usesRatio, "zoom uses CONTROL_ZOOM_RATIO")
+            same(4f, clampZoom(99.0, ratioBounds), "zoom clamped high")
+            same(1f, clampZoom(0.1, ratioBounds), "zoom clamped low")
+            same(1f, clampZoom(Double.NaN, ratioBounds), "NaN zoom")
+            same(1f, clampZoom(Double.NEGATIVE_INFINITY, ratioBounds), "infinite zoom")
+
+            val digitalBounds = zoomBoundsOf(6f, 1f, 1f, false)
+            same(1f, digitalBounds.min, "crop min")
+            same(6f, digitalBounds.max, "crop max")
+            same(false, digitalBounds.usesRatio, "crop fallback")
+            same(3f, clampZoom(3.0, digitalBounds), "crop zoom")
+            val capped = zoomBoundsOf(3f, 1f, 8f, true)
+            same(3f, capped.max, "range and digital max combine")
+            val none = zoomBoundsOf(null, null, null, false)
+            same(1f, none.min, "no camera zoom min")
+            same(1f, none.max, "no camera zoom max")
+
+            val full = Rect(0, 0, 400, 300)
+            same(full, cropRegionForZoom(full, 1f), "zoom 1 crop")
+            same(Rect(100, 75, 300, 225), cropRegionForZoom(full, 2f), "zoom 2 centered crop")
+            val tiny = cropRegionForZoom(full, 1_000_000f)
+            check(tiny.width() == 1 && tiny.height() == 1 && abs(tiny.centerX() - 200) <= 1 && abs(tiny.centerY() - 150) <= 1) {
+                "extreme zoom crop: $tiny"
+            }
+            same(full, cropRegionForZoom(full, Float.NaN), "NaN crop")
+            val offset = Rect(10, 20, 210, 120)
+            same(Rect(60, 45, 160, 95), cropRegionForZoom(offset, 2f), "offset crop")
+
+            val exposure = exposureBoundsOf(-12, 12, 1.0 / 6.0)
+            same(-12, exposure.min, "exposure min")
+            same(12, exposure.max, "exposure max")
+            same(12, clampExposure(99L, exposure), "exposure clamp high")
+            same(-12, clampExposure(-99L, exposure), "exposure clamp low")
+            same(3, clampExposure(3L, exposure), "exposure in range")
+            val swapped = exposureBoundsOf(6, -6, 0.5)
+            same(-6, swapped.min, "swapped min")
+            same(6, swapped.max, "swapped max")
+            val noExposure = exposureBoundsOf(null, null, 0.25)
+            same(0, clampExposure(5L, noExposure), "no exposure range")
+
+            val z = queryZoom(activity, Facing.Back)
+            check(z.min >= 1.0 && z.max >= z.min) { "zoom range: $z" }
+            val e = queryExposure(activity, Facing.Back)
+            check(e.min <= e.max && e.step >= 0.0) { "exposure range: $e" }
+
+            val videoDir = File(activity.cacheDir, "test-video-shelf")
+            val shelfV = VideoShelf()
+            val pending = shelfV.begin(videoDir, 4096, 0, 1)
+            same(1, shelfV.pendingCount, "video pending")
+            pending.writeBytes(ByteArray(4096) { 9 })
+            val keptV = shelfV.commit(videoDir, pending, 4096, 8192)
+            check(keptV.exists() && keptV.extension == "mp4" && keptV.length() == 4096L) { "video committed: $keptV" }
+            val aborted = shelfV.begin(videoDir, 4096, 0, 1)
+            shelfV.abort(aborted)
+            check(!aborted.exists()) { "video abort removes temp" }
+            same(0, shelfV.pendingCount, "video pending cleared")
+            videoDir.deleteRecursively()
+        }
 
         var onStart: (Intent) -> ActivityResult = { ActivityResult(Activity.RESULT_CANCELED, null) }
         val monitor = object : android.app.Instrumentation.ActivityMonitor() {
@@ -1348,9 +1448,137 @@ val cameraTests: List<Pair<String, World.() -> Unit>> = listOf(
             }
         }
 
-        // 12. Rapid attach/detach stress test (0..600 ms pauses): camera and thread must be completely free after detach.
+        // 12. Zoom, exposure and video recording on a live preview.
         press("Pause")
-        until("main preview paused before attach/detach stress", seconds = 5) { !activePreview.isCameraOpen }
+        until("main preview paused before controls test", seconds = 5) { !activePreview.isCameraOpen }
+        run {
+            val controlsRoot = main { activity.window.decorView as ViewGroup }
+            val controlsApp = App(activity).apply { this.activity = activity }
+            val controls = CameraPreview(controlsApp)
+            main {
+                controlsRoot.addView(controls.view, ViewGroup.LayoutParams(240, 240))
+                controls.showForTest()
+            }
+            until("controls preview opens camera", seconds = 10) { controls.isCameraOpen }
+            until("controls preview streams frames", seconds = 10) { controls.framesReceived >= 2 }
+            val zoomRange = queryZoom(activity, Facing.Back)
+            val expRange = queryExposure(activity, Facing.Back)
+            check(zoomRange.min >= 1.0 && zoomRange.max >= zoomRange.min) { "emulator zoom range: $zoomRange" }
+            check(expRange.min <= expRange.max && expRange.step >= 0.0) { "emulator exposure range: $expRange" }
+
+            main { controls.showForTest(zoom = 1e9, exposure = expRange.max + 100) }
+            until("zoom clamps to max", seconds = 5) { abs(controls.activeZoomRatio - zoomRange.max) < 0.01 }
+            until("exposure clamps to max", seconds = 5) { controls.activeExposureSteps.toLong() == expRange.max }
+            main { controls.showForTest(zoom = -5.0, exposure = expRange.min - 100) }
+            until("zoom clamps to min", seconds = 5) { abs(controls.activeZoomRatio - zoomRange.min) < 0.01 }
+            until("exposure clamps to min", seconds = 5) { controls.activeExposureSteps.toLong() == expRange.min }
+            main { controls.showForTest(zoom = 1.0, exposure = 0L) }
+            until("zoom and exposure reset", seconds = 5) {
+                abs(controls.activeZoomRatio - 1.0) < 0.01 && controls.activeExposureSteps == 0
+            }
+
+            // Manual start and stop delivers an MP4 in the private cache and restores preview streaming.
+            val clipRef = AtomicReference<Video?>(null)
+            val clipDone = AtomicBoolean(false)
+            val onClip: (Video?) -> Unit = { video ->
+                clipRef.set(video)
+                clipDone.set(true)
+            }
+            main { controls.showForTest(recording = true, limits = videoLimits, onVideo = onClip) }
+            until("video recording starts", seconds = 10) { controls.isRecording }
+            SystemClock.sleep(1_200)
+            main { controls.showForTest(recording = false, limits = videoLimits, onVideo = onClip) }
+            until("video recording stops and delivers", seconds = 10) { clipDone.get() && !controls.isRecording }
+            val clip = clipRef.get() ?: error("manual stop must deliver a Video")
+            check(clip.name == "video.mp4" && clip.mime == "video/mp4" && clip.size > 0L) { "video metadata: $clip" }
+            val clipFile = File(clip.file.path)
+            check(clipFile.isFile && clipFile.length() == clip.size) { "video file: $clipFile" }
+            check(clipFile.canonicalPath.contains("camera-video")) { "video path: ${clipFile.path}" }
+            val header = ByteArray(12)
+            clipFile.inputStream().use { input ->
+                var read = 0
+                while (read < header.size) {
+                    val n = input.read(header, read, header.size - read)
+                    if (n <= 0) break
+                    read += n
+                }
+            }
+            check(String(header, 4, 4, Charsets.US_ASCII) == "ftyp") { "not an MP4: ${header.contentToString()}" }
+            val framesAfterStop = controls.framesReceived
+            until("preview resumes after recording", seconds = 10) { controls.framesReceived > framesAfterStop }
+
+            // Duration limit stops by itself and delivers the clip.
+            val autoRef = AtomicReference<Video?>(null)
+            val autoDone = AtomicBoolean(false)
+            val onAuto: (Video?) -> Unit = { video ->
+                autoRef.set(video)
+                autoDone.set(true)
+            }
+            val shortLimits = VideoLimits(duration = 1_200L, bytes = 100L shl 20, cache = 200L shl 20, reserve = 2L shl 20)
+            main { controls.showForTest(recording = true, limits = shortLimits, onVideo = onAuto) }
+            until("auto-limited recording starts", seconds = 10) { controls.isRecording }
+            until("duration limit stops recording and delivers", seconds = 10) { autoDone.get() && !controls.isRecording }
+            val autoClip = autoRef.get() ?: error("duration limit must deliver a Video")
+            check(autoClip.size > 0L && File(autoClip.file.path).isFile) { "auto clip: $autoClip" }
+            val framesAfterAuto = controls.framesReceived
+            until("preview resumes after auto stop", seconds = 10) { controls.framesReceived > framesAfterAuto }
+
+            // Pausing cancels a recording and deletes its partial temp file without leaking it.
+            main { controls.showForTest(recording = false, onState = {}) }
+            SystemClock.sleep(100)
+            main { controls.showForTest(recording = true, limits = videoLimits, onState = {}) }
+            until("recording starts before cancel", seconds = 10) { controls.isRecording }
+            SystemClock.sleep(300)
+            check(CameraFiles.videos.pendingCount >= 1) { "expected pending video temp" }
+            main { controls.showForTest(recording = true, paused = true, limits = videoLimits, onState = {}) }
+            until("pause cancels recording and cleans temp", seconds = 10) {
+                !controls.isRecording && !controls.isCameraOpen && CameraFiles.videos.pendingCount == 0
+            }
+
+            // gone() closes the preview and cancels a recording even while still attached.
+            val framesBeforeReopen = controls.framesReceived
+            main { controls.showForTest(recording = false, paused = false, onState = {}) }
+            until("controls preview reopens", seconds = 10) { controls.framesReceived > framesBeforeReopen }
+            main { controls.showForTest(recording = true, limits = videoLimits, onState = {}) }
+            until("close cancels recording start", seconds = 10) { controls.isRecording }
+            SystemClock.sleep(300)
+            check(CameraFiles.videos.pendingCount >= 1) { "expected pending video temp before close" }
+            main { controls.gone() }
+            until("gone cancels recording and cleans temp", seconds = 10) {
+                !controls.isRecording && !controls.isCameraOpen && CameraFiles.videos.pendingCount == 0
+            }
+            main { controlsRoot.removeView(controls.view) }
+
+            // Optional audio is guarded by RECORD_AUDIO: a denied request finishes with nil and starts nothing.
+            val deniedContext = object : ContextWrapper(activity) {
+                override fun checkSelfPermission(permission: String): Int =
+                    if (permission == Manifest.permission.RECORD_AUDIO) PackageManager.PERMISSION_DENIED else super.checkSelfPermission(permission)
+                override fun getApplicationContext(): Context = this
+            }
+            val deniedApp = App(deniedContext).apply { this.activity = activity }
+            val deniedPreview = CameraPreview(deniedApp)
+            val deniedRef = AtomicReference<Video?>(null)
+            val deniedDone = AtomicBoolean(false)
+            val onDenied: (Video?) -> Unit = { video ->
+                deniedRef.set(video)
+                deniedDone.set(true)
+            }
+            main {
+                controlsRoot.addView(deniedPreview.view, ViewGroup.LayoutParams(240, 240))
+                deniedPreview.showForTest(recording = false, audio = true, onVideo = onDenied)
+            }
+            until("audio-denied preview opens", seconds = 10) { deniedPreview.isCameraOpen }
+            until("audio-denied preview streams", seconds = 10) { deniedPreview.framesReceived >= 1 }
+            main { deniedPreview.showForTest(recording = true, audio = true, onVideo = onDenied) }
+            until("audio-denied recording reports nil", seconds = 5) { deniedDone.get() }
+            check(deniedRef.get() == null && !deniedPreview.isRecording) { "audio must be denied without permission" }
+            main {
+                deniedPreview.gone()
+                controlsRoot.removeView(deniedPreview.view)
+            }
+        }
+
+        // 13. Rapid attach/detach stress test (0..600 ms pauses): camera and thread must be completely free after detach.
         val stressApp = App(activity).apply { this.activity = activity }
         val stressPreview = CameraPreview(stressApp)
         val root = main { activity.window.decorView as ViewGroup }
@@ -1358,7 +1586,7 @@ val cameraTests: List<Pair<String, World.() -> Unit>> = listOf(
         repeat(12) { cycle ->
             main {
                 root.addView(stressPreview.view, ViewGroup.LayoutParams(240, 240))
-                stressPreview.show(Facing.Back, false, false, listOf(Kind.Qr), reading, {}, {})
+                stressPreview.showForTest()
             }
             val pauseMs = if (cycle < 3) 0L else stressRng.nextInt(601).toLong()
             if (pauseMs > 0L) SystemClock.sleep(pauseMs)
@@ -1407,7 +1635,7 @@ val cameraTests: List<Pair<String, World.() -> Unit>> = listOf(
         val gonePreview = CameraPreview(stressApp)
         main {
             root.addView(gonePreview.view, ViewGroup.LayoutParams(240, 240))
-            gonePreview.show(Facing.Back, false, false, listOf(Kind.Qr), reading, {}, {})
+            gonePreview.showForTest()
         }
         until("gonePreview opens camera", seconds = 10) { gonePreview.isCameraOpen }
         main { gonePreview.gone() }

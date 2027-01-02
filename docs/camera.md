@@ -1,6 +1,6 @@
-# Camera: scanning codes and taking photos
+# Camera: scanning codes, zoom, photos and video
 
-Live camera preview with code scanning, a ready-made scanning sheet, torch control, and photo capture, for tickets, parcels, payments, device sign-in, receipts, and field reports. It lives in [`plugins/camera`](../plugins/camera), using Android's `camera2` API and a pure-Kotlin code reader with no Google services and no outside runtime library (QR local thresholding and finder search are adapted from ZXing under Apache-2.0; see [`NOTICE`](../plugins/camera/NOTICE)).
+Live camera preview with code scanning, a ready-made scanning sheet, torch, zoom and exposure control, photo capture, and video recording, for tickets, parcels, payments, device sign-in, receipts, and field reports. It lives in [`plugins/camera`](../plugins/camera), using Android's `camera2` API and a pure-Kotlin code reader with no Google services and no outside runtime library (QR local thresholding and finder search are adapted from ZXing under Apache-2.0; see [`NOTICE`](../plugins/camera/NOTICE)).
 
 An app that does not `use camera` carries no class, permission, provider, or byte of it.
 
@@ -24,6 +24,28 @@ pub type Photo {
   size: int
   image: private Image
 }
+
+/// A recorded MP4 in the app's private cache.
+pub type Video {
+  name: text
+  mime: text
+  size: int
+  file: private Image
+}
+
+/// How a video is recorded.
+pub type VideoLimits {
+  duration: duration = settings.video_duration
+  bytes: int = settings.video_bytes
+  cache: int = settings.cache
+  reserve: int = settings.reserve
+}
+
+/// Range of zoom ratios for one lens.
+pub type Zoom { min: num  max: num }
+
+/// Range of exposure compensation for one lens, in steps of `step` EV.
+pub type Exposure { min: int  max: int  step: num }
 
 /// Words shown by `camera.scan()`, with English defaults so an app in another language can override them.
 pub type Words {
@@ -53,13 +75,37 @@ pub effect Camera {
   ) -> Photo?!
   /// Whether that lens has a flash unit usable as a torch. Needs no permission.
   has_torch(facing: Facing = .Back) -> bool
+  /// Zoom ratio range for that lens. Needs no permission.
+  zoom_range(facing: Facing = .Back) -> Zoom
+  /// Exposure compensation range for that lens. Needs no permission.
+  exposure_range(facing: Facing = .Back) -> Exposure
+  /// Asks for microphone permission so video can record sound. Fails with `.Denied` on refusal.
+  allow_audio() -> nil!
   on code: Code
   on state: State
 }
+
+pub view preview(
+  facing: Facing = .Back,
+  torch: bool = false,
+  zoom: num = 1.0,
+  exposure: int = 0,
+  paused: bool = false,
+  kinds: [Kind] = [.Qr],
+  reading: Reading = Reading { },
+  recording: bool = false,
+  audio: bool = false,
+  video_limits: VideoLimits = VideoLimits { },
+  on_state: (State) -> nil = no_state,
+  on_code: (Code) -> nil = no_code,
+  on_video: (Video?) -> nil = no_video
+)
 ```
 
-- **Live picture as a view:** `camera.preview(facing:, torch:, paused:, kinds:, reading:, on_code:, on_state:)` is a native view (`phone("CameraPreview", ...)`) that fills the box or `stack` the app puts it in. The app owns its size, rounded corners (`corners: 16, clip: true`), finder frame, hints, and buttons in plain Drip.
-- **Settings and per-call overrides:** limits and timings are declared in `plugins/camera/camera.drip` (`pub settings`). Change them app-wide in `app.drip`, or override one preview with `reading: camera.Reading { ... }` or one photo with `limits: camera.Limits { ... }`:
+- **Live picture as a view:** `camera.preview(facing:, torch:, zoom:, exposure:, paused:, kinds:, reading:, recording:, audio:, video_limits:, on_code:, on_state:, on_video:)` is a native view (`phone("CameraPreview", ...)`) that fills the box or `stack` the app puts it in. The app owns its size, rounded corners (`corners: 16, clip: true`), finder frame, hints, and buttons in plain Drip.
+- **Zoom and exposure:** `zoom` is a ratio from `1.0` to `Camera.zoom_range(facing).max` and `exposure` is an integer count of steps within `Camera.exposure_range(facing)`. Out-of-range, NaN, and infinite values are clamped safely. The preview applies them to the repeating request without reopening the phone. On Android 11+ it uses `CONTROL_ZOOM_RATIO` / `CONTROL_ZOOM_RATIO_RANGE` when available; on Android 8–10 (or when a lens lacks that key) it falls back to a centered `SCALER_CROP_REGION` on `SENSOR_INFO_ACTIVE_ARRAY_SIZE`. Exposure sets `CONTROL_AE_EXPOSURE_COMPENSATION`.
+- **Video recording:** set `recording: true` on `camera.preview` to start an MP4 (`H.264`, 30 fps, capped at the preview size) and `recording: false` to stop. Each finished clip arrives in `on_video` as a `Video?` (`name`, `mime`, `size`, and a `private Image file` in the private cache under `cacheDir/camera-video/`, uploadable/shared like a photo; `nil` if recording could not be saved). Recording stops by itself at `video_limits.duration` / `video_limits.bytes` (defaults `camera.video_duration` 60 s and `camera.video_bytes` 100 MB), and the callback receives that clip too. `audio: true` records sound only if `RECORD_AUDIO` is granted; call `Camera.allow_audio()` first so Drip asks for it (it fails with `.Denied` on a no), otherwise an audio request finishes with `nil`. An app that calls `Camera.allow_audio()` declares `<uses-permission android:name="android.permission.RECORD_AUDIO" />` in its manifest, as `drip release` checks. Pausing, leaving the app, changing facing, or closing/removing the preview cancels an active recording, releases `MediaRecorder`, and deletes the partial temp file. The preview switches to a `TEMPLATE_RECORD` session with the `MediaRecorder` surface and restores preview decoding after the clip finishes.
+- **Settings and per-call overrides:** limits and timings are declared in `plugins/camera/camera.drip` (`pub settings`). Change them app-wide in `app.drip`, or override one preview with `reading: camera.Reading { ... }`, one recording with `video_limits: camera.VideoLimits { ... }`, or one photo with `limits: camera.Limits { ... }`:
 
 ```drip
 // in app.drip
@@ -69,7 +115,7 @@ settings camera { cooldown: 5s  retries: 5 }
 - **Ready-made call on top:** `camera.scan(kinds: [.Qr], words: camera.Words { }) -> Code?!` is written in Drip on top of `Camera.allow()`, `Camera.has_torch()`, `camera.preview`, and `ask(...)`. It opens a simple scanning screen with localizable labels (`camera.Words`), guards against a second code arriving before the screen closes, returns the first matching `Code`, gives `nil` when dismissed, and fails with `.Denied` if permission is refused. Apps that only want one code call `camera.scan()`; apps that want a custom layout embed `camera.preview`.
 - **Duplicate suppression:** up to 32 recently seen `(kind, text)` codes by default (`camera.remember`) are remembered with their last-seen monotonic timestamp, so alternating codes in view (`A`, `B`, `A`, `B`) stay suppressed until each has been out of sight for **2 seconds** by default (`camera.cooldown`), or until the preview pauses/resumes or `facing`/`kinds` changes. A newly seen code is delivered immediately.
 - **Untrusted text:** a QR or barcode can contain any bytes or URL from a stranger (`javascript:`, phishing domains, huge or malformed paths, local intents). The plugin only decodes text; the app must check scheme, host, length, and format before opening a link or acting on it.
-- **The torch:** `torch: true` on `camera.preview` turns the flash on for that lens while the preview is active. `Camera.has_torch(facing)` checks `FLASH_INFO_AVAILABLE` without asking for `CAMERA` permission so a screen can hide the light button when none exists.
+- **The torch:** `torch: true` on `camera.preview` turns the flash on for that lens while the preview is active. `Camera.has_torch(facing)` checks `FLASH_INFO_AVAILABLE` without asking for `CAMERA` permission so a screen can hide the light button when none exists. `Camera.zoom_range(facing)` and `Camera.exposure_range(facing)` likewise need no permission so sliders stay inside what the lens supports.
 
 ## Taking a photo: system camera app vs our own view
 
@@ -106,16 +152,18 @@ The reader is pure Kotlin in `plugins/camera/native/` with no outside runtime de
 
 - **Preview surface:** `TextureView` inside `CameraPreview`. Unlike `SurfaceView`, `TextureView` draws inside the View `Canvas`, so Drip's `BoxPart` `clipPath` rounded corners, `stack` overlays, and screen transitions work cleanly on Android 8–16.
 - **Orientation and aspect ratio:** combines `CameraCharacteristics.SENSOR_ORIENTATION`, display rotation (`Display.rotation` / API 30+ `context.display`), and `LENS_FACING` into a center-crop `Matrix` on the `TextureView` so the picture is upright in every rotation and never stretched in any view size.
-- **Focus and exposure:** `CONTROL_MODE_AUTO`, `CONTROL_AF_MODE_CONTINUOUS_PICTURE` (when supported), `CONTROL_AE_MODE_ON`, and `FLASH_MODE_TORCH` / `FLASH_MODE_OFF` when `torch` toggles.
+- **Focus, exposure, zoom and torch:** `CONTROL_MODE_AUTO`, `CONTROL_AF_MODE_CONTINUOUS_PICTURE` (when supported), `CONTROL_AE_MODE_ON`, `CONTROL_AE_EXPOSURE_COMPENSATION` clamped to `CONTROL_AE_COMPENSATION_RANGE`, and `FLASH_MODE_TORCH` / `FLASH_MODE_OFF` when `torch` toggles. Zoom uses `CONTROL_ZOOM_RATIO` on API 30+ when the lens reports `CONTROL_ZOOM_RATIO_RANGE` (clamped by `SCALER_AVAILABLE_MAX_DIGITAL_ZOOM`), otherwise a centered `SCALER_CROP_REGION` on `SENSOR_INFO_ACTIVE_ARRAY_SIZE`. Changing any of them rebuilds the repeating request on the camera handler without reopening the device.
+- **Video recording (`MediaRecorder` + `CameraCaptureSession`):** starting recording prepares `MediaRecorder` (`SURFACE` source, `MPEG_4`, `H.264`, optional `AAC` audio) into a temp file in `cacheDir/camera-video/pending/`, then creates a `TEMPLATE_RECORD` session with the preview plus recorder surfaces and starts repeating capture. Stopping closes the recording session, commits the MP4 to `cacheDir/camera-video/videos/` through the same bounded oldest-first cache as photos, and reopens the preview session; failed or too-short recordings delete the temp file. Duration and byte limits use both `MediaRecorder.setMaxDuration`/`setMaxFileSize` with `OnInfo` and a handler timeout as a backstop. Pause, background, facing changes, `gone()`, detach, and device failure cancel active recording, release the recorder and surface, delete the temp file, and reset state. Audio is requested only when `audio: true` and `RECORD_AUDIO` is granted (`Camera.allow_audio()` asks for it through `plugin.drip`).
 - **Single-frame worker:** `ImageReader` (`YUV_420_888`, `maxImages = 2`) throttles analysis to **at most ~15 pictures per second** (67 ms minimum interval by default, `camera.interval`) to save battery, copies only the Y (luminance) plane into a **3-buffer newest-frame pool** (never overwriting the buffer held by the worker or queued as latest), and closes the `Image` immediately. One dedicated daemon thread decodes the latest frame and blocks without a timeout when paused or closed (0 wakeups while idle).
 - **Lifecycle and preemption:** every `camera2` callback checks its opening generation; stale devices are closed without altering newer state, a second `openCamera` is never started while an opening is in flight, and the `camera-control` handler thread stays alive until any in-flight opening finishes so a rapid attach/detach can never leak a device. Camera closes on `onDetachedFromWindow`, `paused: true`, app background (`ActivityLifecycleCallbacks` / `App.whileVisible`), engine end, or `onDisconnected`, and reopens on foreground, resume, or `onCameraAvailable`. When `.Busy` occurs, automatic recovery is capped at **at most 3 attempts** by default (`camera.retries`, shared between `onCameraAvailable` and fallback backoff starting at 1 s by default, `camera.retry`, doubled after each try), so a phone where `onCameraAvailable` never fires — or fires repeatedly while still busy — never enters a retry loop.
 - **States and Android 12+ camera toggle:** missing `CAMERA` permission -> `.Denied`; no matching lens -> `.Missing`; `ERROR_CAMERA_IN_USE` / `ERROR_MAX_CAMERAS_IN_USE` -> `.Busy`; `ERROR_CAMERA_DISABLED` / `CameraAccessException.CAMERA_DISABLED` (device policy) -> `.Disabled`; `ERROR_CAMERA_DEVICE` / `ERROR_CAMERA_SERVICE` -> `.Failed`. No hidden API or reflection is used. On Android 12+, when the user turns off system camera access (`cmd sensor_privacy enable 0 camera`), Android still opens `camera2` with all-black frames and shows its own `"Unblock device camera?"` prompt (`SensorUseStartedActivity`); if the user taps Unblock (or turns camera access back on later), the picture resumes automatically, while tapping Cancel returns black frames with no public API to distinguish it from a covered lens.
 
 ## Testing (`drip test` and `drip sim`)
 
-- `test answer Camera` succeeds `allow()`, returns `nil` for `photo()`, and `true` for `has_torch()`. Tests can override any of them with `answer(...)`.
+- `test answer Camera` succeeds `allow()` and `allow_audio()`, returns `nil` for `photo()`, `true` for `has_torch()`, and neutral zoom/exposure ranges. Tests can override any of them with `answer(...)`.
 - `camera.preview` listens to `on Camera.code` and `on Camera.state` in addition to the native view callbacks (on Android, `CameraPreview` calls its view callbacks directly and never emits `Camera.code` / `Camera.state`, so there is no double delivery). In `drip test`, `happen(Camera.code, camera.Code { kind: .Qr, text: "..." })` and `happen(Camera.state, .Denied)` drive both `camera.preview` and `camera.scan()`.
-- `pub fn sim_camera(s: Sim)` narrows `Camera.allow` / `Camera.photo` errors and feeds `Camera.code` / `Camera.state` events during `drip sim`, where `phone("CameraPreview", ...)` renders as a headless stand-in part and never stalls or crashes.
+- `pub fn sim_camera(s: Sim)` narrows `Camera.allow` / `Camera.photo` / `Camera.allow_audio` errors and feeds `Camera.code` / `Camera.state` events during `drip sim`, where `phone("CameraPreview", ...)` renders as a headless stand-in part and never stalls or crashes.
+- Android emulator tests cover zoom/exposure clamping, centered crop fallback, live clamping on the virtual camera, `Camera.zoom_range`/`exposure_range`, `allow_audio()` with and without `RECORD_AUDIO`, manual start/stop video (checking the MP4 header and private cache path), automatic stop at the duration limit, cleanup on pause and `gone()`, and an audio request without permission returning `nil`.
 
 ## Measurements
 
