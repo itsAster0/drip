@@ -11,5 +11,6 @@ fn main() -> std::process::ExitCode {
         &dashboard,
         &webhooks,
         &outside_logins,
+        &outside_looks,
     ])
 }

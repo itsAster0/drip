@@ -2,13 +2,13 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use drip_engine::release::sha256;
 use drip_engine::release::is_channel;
+use drip_engine::release::sha256;
 use drip_server_core::{Actor, Builder, Json, is_app, is_plain};
 
+use crate::Setup;
 use crate::logins::action_from_word;
 use crate::outside::{self, Signer};
-use crate::Setup;
 
 /// How long one answer, including nobody, is kept for a token hash.
 const KEEP: u64 = 30;
@@ -93,12 +93,7 @@ fn actor_from(answer: &[u8]) -> Option<Actor> {
     })
 }
 
-fn ask(
-    signer: &Signer,
-    address: &str,
-    token: &str,
-    now: u64,
-) -> Option<Actor> {
+fn ask(signer: &Signer, address: &str, token: &str, now: u64) -> Option<Actor> {
     let body = BTreeMap::from([("token".to_string(), Json::Text(token.to_string()))]);
     let body = match outside::json(body) {
         Ok(body) => body,
@@ -146,4 +141,20 @@ pub fn outside_logins(builder: Builder, setup: &Setup) -> Result<Builder, String
         keep(&cache, key, actor.clone(), now);
         actor
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_cache_keeps_at_most_its_limit() {
+        let cache: Cache = Arc::new(Mutex::new(BTreeMap::new()));
+        for at in 0..MOST + 5 {
+            keep(&cache, format!("{at}"), None, 100);
+        }
+        let cache = cache.lock().unwrap();
+        assert_eq!(cache.len(), MOST);
+        assert!(cache.contains_key(&format!("{}", MOST + 4)));
+    }
 }

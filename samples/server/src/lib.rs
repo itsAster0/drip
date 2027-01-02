@@ -18,6 +18,7 @@ mod dashboard;
 mod logins;
 mod outside;
 mod outside_logins;
+mod outside_looks;
 mod own;
 mod plans;
 mod previews;
@@ -36,6 +37,7 @@ pub use counts::{Message, counts, counts_with};
 pub use dashboard::dashboard;
 pub use logins::{Logins, logins};
 pub use outside_logins::outside_logins;
+pub use outside_looks::outside_looks;
 pub use own::{Own, Value, Values};
 pub use plans::plans;
 pub use previews::previews;
@@ -186,10 +188,7 @@ impl Setup {
     /// Installs the selected parts in order.
     pub fn build(&self, parts: &[Part<'_>]) -> Result<Builder, String> {
         let fresh = Arc::new(Mutex::new(AuthSlots::default()));
-        *self
-            .auth
-            .lock()
-            .unwrap_or_else(|error| error.into_inner()) = fresh;
+        *self.auth.lock().unwrap_or_else(|error| error.into_inner()) = fresh;
         parts
             .iter()
             .try_fold(Builder::new(self.core.clone()), |builder, part| {

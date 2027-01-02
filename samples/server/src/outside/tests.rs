@@ -1,8 +1,6 @@
 use super::*;
-use crate::tests::{
-    Temp, api, publish_air, publish_build, test_keys, test_owner, NOW,
-};
-use crate::{Settings, Setup, logins, outside_logins, webhooks};
+use crate::tests::{NOW, Temp, api, publish_air, publish_build, test_keys, test_owner};
+use crate::{Settings, Setup, logins, outside_logins, outside_looks, webhooks};
 use drip_server_core::Delivery;
 use drip_server_core::{Core, Folder};
 use std::collections::{BTreeMap, BTreeSet};
@@ -232,10 +230,7 @@ impl Backend {
             .lock()
             .unwrap_or_else(|it| it.into_inner())
             .push(seen.clone());
-        let reply = self
-            .plan
-            .lock()
-            .unwrap_or_else(|it| it.into_inner())(index, &seen);
+        let reply = self.plan.lock().unwrap_or_else(|it| it.into_inner())(index, &seen);
         if !reply.delay.is_zero() {
             std::thread::sleep(reply.delay);
         }
@@ -283,6 +278,11 @@ fn verify(secret: &[u8; 32], header: &str, body: &[u8], now: u64) -> bool {
 #[test]
 fn the_secret_is_made_once_with_mode_0600_and_signed_requests_verify() {
     use std::os::unix::fs::PermissionsExt;
+    const CHILD: &str = "DRIP_OUTSIDE_SECRET_TEST";
+    if let Ok(home) = std::env::var(CHILD) {
+        crate::serve::dispatch(&["outside-secret", &home], &[]).unwrap();
+        return;
+    }
     let temp = Temp::new("outside-secret");
     let home = temp.0.join("home");
     crate::new(&home).unwrap();
@@ -294,7 +294,23 @@ fn the_secret_is_made_once_with_mode_0600_and_signed_requests_verify() {
     assert_eq!(meta.permissions().mode() & 0o777, 0o600);
     assert_eq!(fs::read(&path).unwrap().len(), 32);
     assert_eq!(secret(&home).unwrap(), first);
-    crate::serve::dispatch(&["outside-secret", home.to_str().unwrap()], &[]).unwrap();
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "outside::tests::the_secret_is_made_once_with_mode_0600_and_signed_requests_verify",
+            "--nocapture",
+        ])
+        .env(CHILD, &home)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let shown: Vec<u8> = first
+        .iter()
+        .flat_map(|byte| format!("{byte:02x}").into_bytes())
+        .collect();
+    let shown = String::from_utf8(shown).unwrap();
+    assert!(String::from_utf8_lossy(&out.stdout).contains(&shown));
+    assert!(!String::from_utf8_lossy(&out.stderr).contains(&shown));
     let header = signature(&first, NOW, b"{\"x\":1}");
     assert!(verify(&first, &header, b"{\"x\":1}", NOW));
     assert!(!verify(&first, &header, b"{\"x\":2}", NOW));
@@ -327,7 +343,11 @@ fn webhooks_skip_old_events_send_new_ones_in_order_and_are_signed() {
     );
     world.publish(2);
     let setup = world.setup();
-    let running = setup.build(&[&webhooks]).unwrap().start("127.0.0.1:0").unwrap();
+    let running = setup
+        .build(&[&webhooks])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
     let address = running.address;
     // The first turn only remembers the head, so earlier events are not sent.
     std::thread::sleep(Duration::from_millis(150));
@@ -357,8 +377,10 @@ fn webhooks_skip_old_events_send_new_ones_in_order_and_are_signed() {
         assert!(verify(&key, signature_header, &request.body, NOW));
         let map = request.json();
         assert_eq!(map.get("app"), Some(&Json::Text(APP.into())));
-        assert!(matches!(map.get("kind"), Some(Json::Text(kind)) if kind == "released" || kind == "moved"));
-        assert!(map.get("id").is_some());
+        assert!(
+            matches!(map.get("kind"), Some(Json::Text(kind)) if kind == "released" || kind == "moved")
+        );
+        assert!(map.contains_key("id"));
     }
     let releases: Vec<u64> = requests
         .iter()
@@ -387,7 +409,11 @@ fn webhooks_survive_a_failure_in_the_middle_and_a_restart_without_losing_events(
         &format!("webhook {}\n", backend.at("/hook")),
     );
     let setup = world.setup();
-    let running = setup.build(&[&webhooks]).unwrap().start("127.0.0.1:0").unwrap();
+    let running = setup
+        .build(&[&webhooks])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
     std::thread::sleep(Duration::from_millis(150));
     world.publish(2);
     world.publish(3);
@@ -407,7 +433,11 @@ fn webhooks_survive_a_failure_in_the_middle_and_a_restart_without_losing_events(
     running.stop();
     // A new server continues from the saved position and sends the failed event again.
     let setup = world.setup();
-    let running = setup.build(&[&webhooks]).unwrap().start("127.0.0.1:0").unwrap();
+    let running = setup
+        .build(&[&webhooks])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
     assert!(
         wait_for(4.0, || backend.requests().len() >= 5),
         "the failed event was lost after the restart"
@@ -433,8 +463,16 @@ fn two_servers_on_one_store_may_repeat_an_event_but_never_lose_it() {
     );
     let setup1 = world.setup();
     let setup2 = world.setup();
-    let one = setup1.build(&[&webhooks]).unwrap().start("127.0.0.1:0").unwrap();
-    let two = setup2.build(&[&webhooks]).unwrap().start("127.0.0.1:0").unwrap();
+    let one = setup1
+        .build(&[&webhooks])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let two = setup2
+        .build(&[&webhooks])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
     std::thread::sleep(Duration::from_millis(200));
     world.publish(2);
     world.publish(3);
@@ -478,7 +516,11 @@ fn one_hanging_webhook_does_not_hold_up_another_or_the_server() {
         ),
     );
     let setup = world.setup();
-    let running = setup.build(&[&webhooks]).unwrap().start("127.0.0.1:0").unwrap();
+    let running = setup
+        .build(&[&webhooks])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
     let address = running.address;
     std::thread::sleep(Duration::from_millis(150));
     world.publish(2);
@@ -509,7 +551,11 @@ fn a_redirect_from_a_webhook_is_not_followed() {
         &format!("webhook {}\n", redirect.at("/hook")),
     );
     let setup = world.setup();
-    let running = setup.build(&[&webhooks]).unwrap().start("127.0.0.1:0").unwrap();
+    let running = setup
+        .build(&[&webhooks])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
     std::thread::sleep(Duration::from_millis(150));
     world.publish(2);
     assert!(
@@ -520,7 +566,6 @@ fn a_redirect_from_a_webhook_is_not_followed() {
     assert!(target.requests().is_empty());
     running.stop();
 }
-
 
 fn reply_json(value: &str) -> Reply {
     Reply::body(value.as_bytes())
@@ -619,15 +664,15 @@ fn outside_logins_refuse_wrong_big_slow_and_redirected_answers_as_nobody() {
                 r#"{"name":"x","apps":["in.example"],"channels":["*"],"may":["state"],"extra":1}"#,
             ),
             "missing" => reply_json(r#"{"name":"x","apps":["in.example"],"may":["state"]}"#),
-            "wrongtype" => reply_json(
-                r#"{"name":"x","apps":"in.example","channels":["*"],"may":["state"]}"#,
-            ),
-            "badapp" => reply_json(
-                r#"{"name":"x","apps":["not an app"],"channels":["*"],"may":["state"]}"#,
-            ),
-            "badmay" => reply_json(
-                r#"{"name":"x","apps":["in.example"],"channels":["*"],"may":["dance"]}"#,
-            ),
+            "wrongtype" => {
+                reply_json(r#"{"name":"x","apps":"in.example","channels":["*"],"may":["state"]}"#)
+            }
+            "badapp" => {
+                reply_json(r#"{"name":"x","apps":["not an app"],"channels":["*"],"may":["state"]}"#)
+            }
+            "badmay" => {
+                reply_json(r#"{"name":"x","apps":["in.example"],"channels":["*"],"may":["dance"]}"#)
+            }
             "badjson" => Reply::body(b"not json"),
             "big" => {
                 let mut body = br#"{"name":""#.to_vec();
@@ -673,6 +718,134 @@ fn outside_logins_refuse_wrong_big_slow_and_redirected_answers_as_nobody() {
     assert!(target.requests().is_empty());
     let began = Instant::now();
     assert!(api(address, "GET", "/v1/state", "slow", "", "").starts_with("HTTP/1.1 401 "));
+    assert!(began.elapsed() < Duration::from_secs(2));
+    running.stop();
+}
+
+fn look_body(data: &str, join: bool) -> String {
+    let join = if join { "join\n" } else { "" };
+    format!(
+        "drip look 1\nbuild 0123456789abcdef\nturn 0\nown main\nruns 7\nready 9\nchannel beta\n{join}data {}\n{data}",
+        data.len()
+    )
+}
+
+fn look_at(address: SocketAddr, data: &str, join: bool) -> (u16, String) {
+    let body = look_body(data, join);
+    let answer = api(
+        address,
+        "POST",
+        &format!("/{APP}/look"),
+        "",
+        "application/octet-stream",
+        &body,
+    );
+    let status: u16 = answer[9..12].parse().unwrap();
+    let body = answer
+        .split_once("\r\n\r\n")
+        .map(|it| it.1.to_string())
+        .unwrap_or_default();
+    (status, body)
+}
+
+#[test]
+fn outside_looks_ask_with_the_look_data_and_keep_nothing() {
+    let backend = Backend::new();
+    backend.plan(|_, _| Reply::body(br#"{"channel":"beta","channels":["beta"]}"#));
+    let world = World::new(
+        "outside-looks",
+        &format!("looks_at {}\n", backend.at("/look")),
+    );
+    let seen = crate::tests::test_seen(&world.core, APP);
+    test_owner(&world.core)
+        .change(APP, seen, "beta", drip_server_core::Command::Create, "test")
+        .unwrap();
+    let setup = world.setup();
+    let running = setup
+        .build(&[&outside_looks])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    let (status, first) = look_at(address, "phone-data-xyz", false);
+    assert_eq!(status, 200, "{first}");
+    assert!(first.contains("pick allowed"), "{first}");
+    assert!(first.contains("channel beta"), "{first}");
+    assert!(first.contains("channels beta main"), "{first}");
+    let (_, second) = look_at(address, "phone-data-xyz", false);
+    assert_eq!(first, second);
+    let requests = backend.requests();
+    assert_eq!(requests.len(), 2, "nothing is kept");
+    for request in &requests {
+        assert_eq!(request.method, "POST");
+        assert_eq!(request.target, "/look");
+        let key = secret(&world.home).unwrap();
+        let header = request.headers.get("drip-signature").unwrap();
+        assert!(verify(&key, header, &request.body, NOW));
+        let map = request.json();
+        assert_eq!(map.len(), 6);
+        assert_eq!(map.get("app"), Some(&Json::Text(APP.into())));
+        assert_eq!(map.get("data"), Some(&Json::Text("phone-data-xyz".into())));
+        assert_eq!(map.get("picked"), Some(&Json::Text("beta".into())));
+        assert_eq!(map.get("own"), Some(&Json::Text("main".into())));
+        assert_eq!(map.get("runs"), Some(&Json::Number(7)));
+        assert_eq!(map.get("ready"), Some(&Json::Number(9)));
+    }
+    running.stop();
+}
+
+#[test]
+fn outside_looks_wrong_answers_leave_the_core_rules_in_place() {
+    let backend = Backend::new();
+    backend.plan(|_, request| {
+        let map = request.json();
+        let data = match map.get("data") {
+            Some(Json::Text(text)) => text.as_str(),
+            _ => "",
+        };
+        match data {
+            "extra" => Reply::body(br#"{"channel":"beta","channels":["beta"],"extra":1}"#),
+            "missing" => Reply::body(br#"{"channel":"beta"}"#),
+            "wrongtype" => Reply::body(br#"{"channel":"beta","channels":"beta"}"#),
+            "badjson" => Reply::body(b"not json"),
+            "empty" => Reply::body(b""),
+            "big" => {
+                let mut body = br#"{"channel":"beta","channels":[""#.to_vec();
+                body.extend(std::iter::repeat_n(b'a', 70 << 10));
+                body.extend_from_slice(br#""]}"#);
+                Reply::body(&body)
+            }
+            "slow" => Reply::delay(3.0),
+            _ => Reply::body(br#"{"channel":"beta","channels":["beta"]}"#),
+        }
+    });
+    let world = World::new(
+        "outside-looks-bad",
+        &format!("looks_at {}\n", backend.at("/look")),
+    );
+    let setup = world.setup();
+    let running = setup
+        .build(&[&outside_looks])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    for data in ["extra", "missing", "wrongtype", "badjson", "empty", "big"] {
+        let (status, body) = look_at(address, data, false);
+        assert_eq!(status, 200, "{data}: {body}");
+        assert!(body.contains("pick unknown"), "{data}: {body}");
+        assert!(body.contains("channel main"), "{data}: {body}");
+        let (status, body) = look_at(address, data, true);
+        assert_eq!(status, 503, "{data}: {body}");
+    }
+    let began = Instant::now();
+    let (status, body) = look_at(address, "slow", false);
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("pick unknown"), "{body}");
+    assert!(began.elapsed() < Duration::from_secs(2));
+    let began = Instant::now();
+    let (status, _) = look_at(address, "slow", true);
+    assert_eq!(status, 503);
     assert!(began.elapsed() < Duration::from_secs(2));
     running.stop();
 }

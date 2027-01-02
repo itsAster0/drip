@@ -41,10 +41,7 @@ fn event_json(event: &Event) -> BTreeMap<String, Json> {
         ("kind".into(), Json::Text(kind.into())),
         (
             "channel".into(),
-            event
-                .channel
-                .clone()
-                .map_or(Json::Null, Json::Text),
+            event.channel.clone().map_or(Json::Null, Json::Text),
         ),
         (
             "release".into(),
@@ -52,7 +49,9 @@ fn event_json(event: &Event) -> BTreeMap<String, Json> {
         ),
         (
             "share".into(),
-            event.share.map_or(Json::Null, |share| Json::Number(share.into())),
+            event
+                .share
+                .map_or(Json::Null, |share| Json::Number(share.into())),
         ),
         ("filtered".into(), Json::Bool(event.filtered)),
         ("by".into(), Json::Text(event.by.clone())),
@@ -60,13 +59,7 @@ fn event_json(event: &Event) -> BTreeMap<String, Json> {
     ])
 }
 
-fn send(
-    signer: &Signer,
-    address: &str,
-    event: &Event,
-    now: u64,
-    wait: u64,
-) -> Result<(), String> {
+fn send(signer: &Signer, address: &str, event: &Event, now: u64, wait: u64) -> Result<(), String> {
     let body = Json::Object(event_json(event))
         .encode()
         .ok_or_else(|| "the event is too large".to_string())?;
@@ -105,29 +98,26 @@ fn send_app(
     };
     loop {
         let page = caller
-            .events(app, Some(&cursor), 256)
+            .events(app, Some(&cursor), 1)
             .map_err(|why| why.to_string())?;
-        if page.items.is_empty() {
+        let Some(event) = page.items.into_iter().next() else {
             return Ok(());
-        }
-        for event in page.items {
-            send(signer, address, &event, now, wait)?;
-            match log.change(seen, "webhooks", "sent", &event.id) {
-                Ok(value) => {
-                    seen = value.seen;
-                    cursor = value.text;
-                }
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                    let latest = log
-                        .latest()
-                        .map_err(|error| error.to_string())?
-                        .ok_or_else(|| "the position went away".to_string())?;
-                    seen = latest.seen;
-                    cursor = latest.text;
-                    break;
-                }
-                Err(error) => return Err(error.to_string()),
+        };
+        send(signer, address, &event, now, wait)?;
+        match log.change(seen, "webhooks", "sent", &page.next) {
+            Ok(value) => {
+                seen = value.seen;
+                cursor = page.next;
             }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                let latest = log
+                    .latest()
+                    .map_err(|error| error.to_string())?
+                    .ok_or_else(|| "the position went away".to_string())?;
+                seen = latest.seen;
+                cursor = latest.text;
+            }
+            Err(error) => return Err(error.to_string()),
         }
     }
 }

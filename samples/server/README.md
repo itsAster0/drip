@@ -29,6 +29,9 @@ serve(&[
     &stop_bad,
     &switches,
     &dashboard,
+    &webhooks,
+    &outside_logins,
+    &outside_looks,
 ])
 ```
 
@@ -108,6 +111,52 @@ serve(&[
   HTTP origins `http://localhost`, `http://127.0.0.1` and `http://[::1]` with
   any port. The cookie is still `Secure`: browsers treat localhost as secure
   for it, but not every browser does, and another address needs HTTPS.
+
+## A backend of your own beside the server
+
+`webhooks` sends each new event of every app to each `webhook` address as JSON and `POST /v1/events` gives it.
+`outside_logins` asks `logins_at` who a Bearer token is when the server's own `logins` don't know it; own logins
+go first and never ask. Names from outside get the mark `outside:` before them. `outside_looks` asks `looks_at`
+which channels a phone may have. All three read only addresses from the settings file: `https://`, or `http://`
+to this computer. `outside-secret <folder>` shows the shared 32-byte secret (also in `outside.key`, mode 0600).
+
+```text
+webhook https://backend.example.com/drip/events
+logins_at https://backend.example.com/drip/who
+looks_at https://backend.example.com/drip/looks
+```
+
+Every request is `POST` with JSON and `Drip-Signature: <seconds>.<hex>`, an HMAC-SHA256 of `<seconds>.<body>`.
+Answers are JSON, at most 64 KiB; unknown fields are errors. Webhooks answer `{}` to a 2xx before the next event.
+The server remembers positions, retries with a growing wait up to 10 minutes, and may repeat an event id.
+Outside logins keep an answer, including `{}` for nobody, 30 seconds per token hash in memory. Look failures
+leave the core's usual `unknown`/503 result. Errors in the server log carry no token, phone data, answer or secret.
+
+```text
+POST /v1/events
+{"id":"in.example/3/ab/1","app":"in.example","seen":3,"at":1800000000,"kind":"moved","channel":"main","release":2,"share":100,"filtered":false,"by":"Ann","reason":""}
+{}
+```
+
+```text
+POST /drip/who      {"token":"solo:secret"}
+{"name":"ann","apps":["in.example"],"channels":["main"],"may":["state","share"]}
+```
+
+```text
+POST /drip/looks    {"app":"in.example","data":"hello","picked":"main","own":"main","runs":12,"ready":9}
+{"channel":"beta","channels":["beta","main"]}
+```
+
+```javascript
+async function check(secretHex, header, body) {
+  const [seconds, hex] = header.split(".");
+  if (!seconds || Math.abs(Date.now() / 1000 - Number(seconds)) > 300) return false;
+  const raw = (s) => Uint8Array.from(s.match(/../g), (x) => parseInt(x, 16));
+  const key = await crypto.subtle.importKey("raw", raw(secretHex), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+  return crypto.subtle.verify("HMAC", key, raw(hex), new TextEncoder().encode(`${seconds}.${body}`));
+}
+```
 
 ## Leave one out, or add one
 

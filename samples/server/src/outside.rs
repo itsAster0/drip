@@ -79,18 +79,25 @@ pub(crate) fn secret(home: &Path) -> Result<[u8; SECRET_BYTES], String> {
     fs::File::open("/dev/urandom")
         .and_then(|mut file| file.read_exact(&mut key))
         .map_err(|error| format!("/dev/urandom: {error}"))?;
-    match OpenOptions::new()
+    let temp_name = crate::random().map_err(|error| format!("/dev/urandom: {error}"))?;
+    let temp = home.join(format!(".outside.{temp_name}.new"));
+    let wrote = OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .open(&path)
-    {
-        Ok(mut file) => {
-            file.write_all(&key)
-                .and_then(|()| file.sync_all())
-                .map_err(|error| format!("{}: {error}", path.display()))?;
-            Ok(key)
-        }
+        .open(&temp)
+        .and_then(|mut file| {
+            file.write_all(&key)?;
+            file.sync_all()
+        });
+    if let Err(error) = wrote {
+        let _ = fs::remove_file(&temp);
+        return Err(format!("{}: {error}", temp.display()));
+    }
+    let linked = fs::hard_link(&temp, &path);
+    let _ = fs::remove_file(&temp);
+    match linked {
+        Ok(()) => Ok(key),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => read_secret(&path)?
             .ok_or_else(|| format!("{} went away while it was made", path.display())),
         Err(error) => Err(format!("{}: {error}", path.display())),
@@ -149,8 +156,7 @@ impl Signer {
             .body(body)
             .map_err(|error| format!("the body can't be kept: {error}"))?;
         config += &format!("url = \"{address}\"\n");
-        let (status, answer) =
-            curl(&config, ANSWER_LIMIT).map_err(|broken| broken.why)?;
+        let (status, answer) = curl(&config, ANSWER_LIMIT).map_err(|broken| broken.why)?;
         if answer.len() > ANSWER_LIMIT {
             return Err("the answer is too long".into());
         }
@@ -159,10 +165,7 @@ impl Signer {
 }
 
 /// Reads a JSON object with exactly these fields, or says nothing.
-pub(crate) fn fields(
-    answer: &[u8],
-    names: &[&str],
-) -> Option<BTreeMap<String, Json>> {
+pub(crate) fn fields(answer: &[u8], names: &[&str]) -> Option<BTreeMap<String, Json>> {
     let Some(Json::Object(map)) = Json::read(answer) else {
         return None;
     };
