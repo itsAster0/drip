@@ -12,8 +12,8 @@ Everything that isn't built yet lives in one list here, in the order we'd take i
 
 ### B. New items from VIT-AP Mate
 
-- [ ] `http` and `json`: add `Http.post_json`, and let `json` accept whole-number floats such as `1.0` for `int` fields
-- [ ] `http`: support a `private` response body so OAuth replies, Gmail messages and one-time keys stay out of `Replay`
+- [x] `http` and `json`: add `Http.post_json`, and let `json` accept whole-number floats such as `1.0` for `int` fields
+- [x] `http`: support a `private` response body so OAuth replies, Gmail messages and one-time keys stay out of `Replay`
 - [x] Language: allow `private` offsets when slicing `private text`
 - [x] Tooling: catch Kotlin binding override mismatches (such as `call` → `call_`) during `drip check`
 - [ ] Views: let sideways `scroll` keep overhanging badges unclipped on the cross axis, and keep `scroll.show` clear of floating headers
