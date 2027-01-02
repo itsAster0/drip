@@ -97,7 +97,8 @@ serve(&[
   `stop` and `cancel` with `Share` on all channels. A clock job runs due switch
   starts and steps within their hours.
 - `dashboard` serves browser pages at `/ext/dashboard` and leads `/` there.
-  People log in with the same login and secret as `Authorization: Bearer`; the
+  People log in with the same login and secret as `Authorization: Bearer` (own
+  logins first, then `outside_logins` when `logins_at` is set); the
   session cookie is `HttpOnly`, `Secure` and `SameSite=Strict`, and its SHA-256
   lives under `own/dashboard` for 7 days or until logout. Pages show all apps;
   one app's channels, shares, plans, waiting releases, previews, counts,
@@ -116,8 +117,9 @@ serve(&[
 ## A backend of your own beside the server
 
 `webhooks` sends each new event of every app to each `webhook` address as JSON and `POST /v1/events` gives it.
-`outside_logins` asks `logins_at` who a Bearer token is when the server's own `logins` don't know it; own logins
-go first and never ask. Names from outside get the mark `outside:` before them. `outside_looks` asks `looks_at`
+`outside_logins` asks `logins_at` who a token is (for both API `Bearer` requests and dashboard logins)
+when the server's own `logins` don't know it; own logins go first and never ask. Names from outside get
+the mark `outside:` before them. `outside_looks` asks `looks_at`
 which channels a phone may have. All three read only addresses from the settings file: `https://`, or `http://`
 to this computer. `outside-secret <folder>` shows the shared 32-byte secret (also in `outside.key`, mode 0600).
 To make a new secret, delete `outside.key`, start the server again (or run `outside-secret`), and put the new one into the backend.

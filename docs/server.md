@@ -65,7 +65,7 @@ settings keep their first value.
 | `calls` | `16` | Bucket calls at once, 1 to 100 |
 | `look` | `60s` | How often clock jobs run, `1s` to `3600s` |
 | `webhook` | `none` | Your backend that hears each new event; several lines are allowed |
-| `logins_at` | `none` | Your backend that says who a token is |
+| `logins_at` | `none` | Your backend that says who a token is (for both API and dashboard logins) |
 | `looks_at` | `none` | Your backend that says which channels a phone may have |
 
 The last three are in [a backend of your own](../samples/server/README.md#a-backend-of-your-own-beside-the-server).
@@ -136,8 +136,9 @@ release again wins. Its JSON and rules are in the sample README.
 The `dashboard` part serves `/ext/dashboard` (with `/style`, login and logout), leads `/` there,
 and nests app pages under `/ext/dashboard/<app>`. It shows apps, channels, previews, releases,
 changes fifty at a time, counts, rules and switches; buttons ask first, act as the login and hide
-what it may not do. Sessions live under `own/dashboard` for seven days or until logout; removing a
-login ends them. Remove the part to omit all pages and cookies.
+what it may not do. It accepts the server's own logins first and, when `logins_at` is set, outside
+tokens as well. Sessions live under `own/dashboard` for seven days or until logout; removing a
+local login ends its sessions. Remove the part to omit all pages and cookies.
 
 ## Counts and switches
 `counts` takes public `POST /ext/counts/<app>` (up to 4 KiB, no login), keeps 90 UTC days in

@@ -75,7 +75,7 @@ pub struct Setup {
 
 type AuthCheck = Arc<dyn Fn(&str) -> Option<Actor> + Send + Sync>;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct AuthChecks {
     own: Option<AuthCheck>,
     outside: Option<AuthCheck>,
@@ -152,6 +152,26 @@ impl Setup {
             .outside = Some(Arc::new(check));
     }
 
+    /// Asks the installed outside login check, if any.
+    pub(crate) fn outside_actor(&self, token: &str) -> Option<Actor> {
+        let outside = self
+            .auth
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .outside
+            .clone()?;
+        outside(token)
+    }
+
+    /// Whether an outside login check is installed.
+    pub(crate) fn has_outside_auth(&self) -> bool {
+        self.auth
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .outside
+            .is_some()
+    }
+
     /// Installs the selected parts in order, then joins their one auth hook if any gave one.
     pub fn build(&self, parts: &[Part<'_>]) -> Result<Builder, String> {
         let builder = parts
@@ -159,8 +179,11 @@ impl Setup {
             .try_fold(Builder::new(self.core.clone()), |builder, part| {
                 part(builder, self)
             })?;
-        let checks =
-            std::mem::take(&mut *self.auth.lock().unwrap_or_else(|error| error.into_inner()));
+        let checks = self
+            .auth
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
         if checks.own.is_none() && checks.outside.is_none() {
             return Ok(builder);
         }

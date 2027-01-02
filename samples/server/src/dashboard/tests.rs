@@ -1495,7 +1495,7 @@ fn one_request_reads_its_session_file_once() {
     )
     .unwrap();
     store.count.store(0, std::sync::atomic::Ordering::Relaxed);
-    let (here, actor) = session_for(&own, &logins, NOW, &secret)
+    let (here, actor) = session_for(&own, &logins, false, NOW, &secret)
         .unwrap()
         .expect("session");
     assert_eq!(here.name, "owner");
@@ -2180,4 +2180,331 @@ fn back_to_app_lands_in_affected_channels_and_shows_in_dashboard() {
     page.has("It went back to the release inside each app, without a download");
     page.has("made release 3, version 1.2, back to the app");
     page.has("drip rollback app.drip AndroidManifest.xml --to-app --send");
+}
+
+fn spawn_outside_auth_backend(
+    plan: impl Fn(&str) -> (u16, String) + Send + Sync + 'static,
+) -> (std::net::SocketAddr, Arc<std::sync::atomic::AtomicUsize>) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::AtomicUsize;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let count = hits.clone();
+    let plan = Arc::new(plan);
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let count = count.clone();
+            let plan = plan.clone();
+            std::thread::spawn(move || {
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                let mut reader = BufReader::new(&stream);
+                let mut line = String::new();
+                if reader.read_line(&mut line).is_err() {
+                    return;
+                }
+                let mut length = 0usize;
+                loop {
+                    let mut header = String::new();
+                    if reader.read_line(&mut header).is_err() || header.trim().is_empty() {
+                        break;
+                    }
+                    if let Some((name, value)) = header.trim_end().split_once(':')
+                        && name.eq_ignore_ascii_case("content-length")
+                    {
+                        length = value.trim().parse().unwrap_or(0);
+                    }
+                }
+                let mut body = vec![0u8; length];
+                if reader.read_exact(&mut body).is_err() {
+                    return;
+                }
+                count.fetch_add(1, Ordering::SeqCst);
+                let token = match drip_server_core::Json::read(&body) {
+                    Some(drip_server_core::Json::Object(map)) => match map.get("token") {
+                        Some(drip_server_core::Json::Text(token)) => token.clone(),
+                        _ => String::new(),
+                    },
+                    _ => String::new(),
+                };
+                let (status, reply) = plan(&token);
+                let head = format!(
+                    "HTTP/1.1 {status} x\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    reply.len()
+                );
+                let mut out = &stream;
+                let _ = out.write_all(head.as_bytes());
+                let _ = out.write_all(reply.as_bytes());
+                let _ = out.flush();
+            });
+        }
+    });
+    (address, hits)
+}
+
+#[test]
+fn the_dashboard_accepts_outside_logins_respects_their_rights_and_isolates_failures() {
+    use std::sync::atomic::AtomicU64;
+
+    let (backend_addr, hits) = spawn_outside_auth_backend(|token| match token {
+        "eyJhbGciOiJIUzI1NiJ9.convex-admin-token" => (
+            200,
+            r#"{"name":"ann","apps":["in.example"],"channels":["*"],"may":["state","stop"]}"#
+                .into(),
+        ),
+        "bad-json" => (200, "not json".into()),
+        "down-error" => (500, "{}".into()),
+        _ => (200, "{}".into()),
+    });
+
+    let temp = Temp::new("dash-outside-logins");
+    let home = temp.0.join("home");
+    crate::new(&home).unwrap();
+    let local_login = crate::logins::make_login(&home, "owner", &[]).unwrap();
+    let mut settings_text = std::fs::read_to_string(home.join("settings")).unwrap();
+    settings_text.push_str(&format!("logins_at http://{backend_addr}/who\n"));
+    std::fs::write(home.join("settings"), settings_text).unwrap();
+
+    let clock = Arc::new(AtomicU64::new(NOW));
+    let now = clock.clone();
+    let store = temp.0.join("home/store");
+    let core = Arc::new(
+        Core::open_with_clock(Box::new(Folder::new(&store).unwrap()), move || {
+            now.load(Ordering::SeqCst)
+        })
+        .unwrap(),
+    );
+    let (keys, key) = test_keys(&temp);
+    let seen = test_owner(&core)
+        .register("in.example", key.clone(), keys.second_public().unwrap())
+        .unwrap()
+        .seen;
+    let (seen, slip) = publish_build(&core, &keys, "in.example", &key, seen);
+    let _ = publish_air(
+        &core,
+        &keys,
+        "in.example",
+        &key,
+        seen,
+        2,
+        slip,
+        None,
+        drip_server_core::Delivery::With(drip_server_core::Rollout::decode("50").unwrap()),
+    );
+    let other_seen = test_owner(&core)
+        .register("in.other", key.clone(), keys.second_public().unwrap())
+        .unwrap()
+        .seen;
+    let _ = publish_build(&core, &keys, "in.other", &key, other_seen);
+
+    let mut settings = Settings::read(&home).unwrap();
+    settings.listen = "127.0.0.1:0".parse().unwrap();
+    let setup = Setup::with_core(settings, core.clone()).unwrap();
+    // Install `&dashboard` before `&outside_logins` (same order as `main.rs`).
+    let running = setup
+        .build(&[&logins, &dashboard, &crate::outside_logins])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+
+    // Outside token without `:` signs into the HTML dashboard.
+    let outside_token = "eyJhbGciOiJIUzI1NiJ9.convex-admin-token";
+    let login = dash_web(
+        address,
+        "POST /ext/dashboard/login",
+        DASH_OWN,
+        &dash_form(&[("to", ""), ("login", outside_token)]),
+    );
+    assert_eq!(
+        (login.status, login.header("Location")),
+        (303, Some("/ext/dashboard")),
+        "{}",
+        login.body
+    );
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    let cookie = login.cookie();
+
+    // The session file never writes the outside token or the cookie secret.
+    let sessions_dir = store.join("own/dashboard/sessions");
+    let entries: Vec<_> = std::fs::read_dir(&sessions_dir).unwrap().collect();
+    assert_eq!(entries.len(), 1);
+    let stored = std::fs::read_to_string(entries[0].as_ref().unwrap().path()).unwrap();
+    assert!(!stored.contains(outside_token), "{stored}");
+
+    // Dashboard shows only the allowed app and the marked `outside:ann` name.
+    let overview = dash_web(address, "GET /ext/dashboard", &cookie, "");
+    assert_eq!(overview.status, 200, "{}", overview.body);
+    overview.has("outside:ann");
+    overview.has("in.example");
+    overview.lacks("in.other");
+
+    // Disallowed app is refused.
+    let forbidden_app = dash_web(address, "GET /ext/dashboard/in.other", &cookie, "");
+    assert_eq!(forbidden_app.status, 403, "{}", forbidden_app.body);
+
+    // Allowed app shows `Stop release 2` (`may: ["state", "stop"]`) but hides disallowed actions.
+    let app_page = dash_web(address, "GET /ext/dashboard/in.example", &cookie, "");
+    assert_eq!(app_page.status, 200, "{}", app_page.body);
+    app_page.has("Stop release 2");
+    app_page.lacks("Make a new channel");
+    app_page.lacks("Change the share, rule or hours");
+
+    // Direct POST for a disallowed action (`create` channel) is refused.
+    let token = app_page.field("token");
+    let seen = app_page.field("seen");
+    let denied = dash_web(
+        address,
+        "POST /ext/dashboard/in.example/do",
+        &format!("{DASH_OWN}{cookie}"),
+        &dash_form(&[
+            ("token", &token),
+            ("seen", &seen),
+            ("what", "channel"),
+            ("channel", "beta"),
+        ]),
+    );
+    assert_eq!(denied.status, 403, "{}", denied.body);
+
+    // Allowed action (`stop`) succeeds and records `outside:ann`.
+    let ask_stop = dash_web(
+        address,
+        "POST /ext/dashboard/in.example/ask",
+        &format!("{DASH_OWN}{cookie}"),
+        &dash_form(&[
+            ("token", &token),
+            ("seen", &seen),
+            ("what", "stop"),
+            ("channel", "main"),
+        ]),
+    );
+    assert_eq!(ask_stop.status, 200, "{}", ask_stop.body);
+    let do_stop = dash_web(
+        address,
+        "POST /ext/dashboard/in.example/do",
+        &format!("{DASH_OWN}{cookie}"),
+        &dash_form(&[
+            ("token", &ask_stop.field("token")),
+            ("seen", &ask_stop.field("seen")),
+            ("what", "stop"),
+            ("channel", "main"),
+            ("reason", "dashboard stop"),
+        ]),
+    );
+    assert_eq!(do_stop.status, 200, "{}", do_stop.body);
+    do_stop.has("<bdi>outside:ann</bdi> stopped release 2");
+
+    // API Bearer auth shares the same 30-second cache with dashboard login.
+    let api_res = api(address, "GET", "/v1/state", outside_token, "", "");
+    assert!(api_res.starts_with("HTTP/1.1 200 "), "{api_res}");
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+    // Logging out ends the outside session.
+    let out = dash_web(
+        address,
+        "POST /ext/dashboard/logout",
+        &format!("{DASH_OWN}{cookie}"),
+        &dash_form(&[("token", &token)]),
+    );
+    assert_eq!(out.status, 303);
+    assert!(is_login_page(&dash_web(
+        address,
+        "GET /ext/dashboard",
+        &cookie,
+        ""
+    )));
+
+    // Rejected / malformed / 500 outside tokens fail cleanly with no cookie.
+    for rejected in ["unknown-token", "bad-json", "down-error"] {
+        let got = dash_web(
+            address,
+            "POST /ext/dashboard/login",
+            DASH_OWN,
+            &dash_form(&[("to", ""), ("login", rejected)]),
+        );
+        assert!(is_login_page(&got), "{rejected}: {}", got.body);
+        assert!(got.header("Set-Cookie").is_none(), "{rejected}");
+        got.has("This login isn&#39;t right");
+    }
+
+    // Local login still goes first and never calls the outside backend.
+    let hits_before = hits.load(Ordering::SeqCst);
+    let local_res = dash_web(
+        address,
+        "POST /ext/dashboard/login",
+        DASH_OWN,
+        &dash_form(&[("to", ""), ("login", &local_login)]),
+    );
+    assert_eq!(local_res.status, 303, "{}", local_res.body);
+    assert_eq!(hits.load(Ordering::SeqCst), hits_before);
+    let local_overview = dash_web(address, "GET /ext/dashboard", &local_res.cookie(), "");
+    assert_eq!(local_overview.status, 200);
+    local_overview.has("in.example");
+    local_overview.has("in.other");
+
+    running.stop();
+}
+
+#[test]
+fn local_dashboard_login_still_works_when_outside_backend_is_down() {
+    use std::sync::atomic::AtomicU64;
+
+    // Bind and immediately drop a port so connecting fails immediately.
+    let closed_port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+
+    let temp = Temp::new("dash-outside-down");
+    let home = temp.0.join("home");
+    crate::new(&home).unwrap();
+    let local_login = crate::logins::make_login(&home, "owner", &[]).unwrap();
+    let mut settings_text = std::fs::read_to_string(home.join("settings")).unwrap();
+    settings_text.push_str(&format!("logins_at http://{closed_port}/who\n"));
+    std::fs::write(home.join("settings"), settings_text).unwrap();
+
+    let clock = Arc::new(AtomicU64::new(NOW));
+    let now = clock.clone();
+    let store = temp.0.join("home/store");
+    let core = Arc::new(
+        Core::open_with_clock(Box::new(Folder::new(&store).unwrap()), move || {
+            now.load(Ordering::SeqCst)
+        })
+        .unwrap(),
+    );
+    let mut settings = Settings::read(&home).unwrap();
+    settings.listen = "127.0.0.1:0".parse().unwrap();
+    let setup = Setup::with_core(settings, core).unwrap();
+    let running = setup
+        .build(&[&logins, &dashboard, &crate::outside_logins])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+
+    // Outside token fails cleanly when the backend is unreachable.
+    let bad = dash_web(
+        address,
+        "POST /ext/dashboard/login",
+        DASH_OWN,
+        &dash_form(&[("to", ""), ("login", "outside-token")]),
+    );
+    assert!(is_login_page(&bad), "{}", bad.body);
+    assert!(bad.header("Set-Cookie").is_none());
+
+    // Local login still works cleanly.
+    let ok = dash_web(
+        address,
+        "POST /ext/dashboard/login",
+        DASH_OWN,
+        &dash_form(&[("to", ""), ("login", &local_login)]),
+    );
+    assert_eq!(ok.status, 303, "{}", ok.body);
+    let page = dash_web(address, "GET /ext/dashboard", &ok.cookie(), "");
+    assert_eq!(page.status, 200, "{}", page.body);
+    page.has("<h1>All apps</h1>");
+
+    running.stop();
 }
