@@ -1,19 +1,29 @@
 // Work that the app does when nobody looks at it. `background_android` lets Android wake the app for it.
 
 /// What `job` makes: `Sync.name` is the name to plan it by, and a test can call `Sync.run()`.
-pub type Job { name: text, every: duration?, at: duration?, network: bool, charging: bool, run: () -> nil! }
+pub type Job {
+  name: text
+  every: duration?
+  at: duration?
+  network: bool
+  charging: bool
+  direct_boot: bool = false
+  run: () -> nil!
+}
 
 /// `job Sync(every: 2h, network: true) { }` runs about every two hours, `job Digest(at: 8h) { }` about at eight in the morning wherever the
-/// user is, and `job Remind() { }` when `Jobs.plan` says so. With `network` or `charging` it waits for that. One that fails is tried again:
-/// after 30 seconds, and then each time after twice as long.
+/// user is, and `job Remind() { }` when `Jobs.plan` says so. With `network` or `charging` it waits for that. With `direct_boot: true`, its
+/// non-private schedule is kept in device-protected storage so Android can restore its alarms after a restart before first unlock. One that
+/// fails is tried again: after 30 seconds, and then each time after twice as long.
 pub word fn job(
   name: text
   every: duration? = nil
   at: duration? = nil
   network: bool = false
   charging: bool = false
+  direct_boot: bool = false
   run: () -> nil!
-) -> Job checked by sensible { Job { name, every, at, network, charging, run } }
+) -> Job checked by sensible { Job { name, every, at, network, charging, direct_boot, run } }
 
 pub effect Jobs {
   /// Runs this job once at this moment, about: Android may let it wait for some minutes to save the battery. There is one moment for each
@@ -23,12 +33,18 @@ pub effect Jobs {
   plan_exactly(name: text, at: time) -> nil!
   /// Shows the page of Android's settings where the user allows that.
   open_exact_settings()
+  /// Whether Android lets this app run without battery limits.
+  ignoring_battery() -> bool
+  /// Shows the page of Android's settings where the user can take this app off battery limits.
+  open_battery_settings()
 }
 
 test answer Jobs {
   plan(name: text, at: time?) { Clock.wake(name, at) }
   plan_exactly(name: text, at: time) -> nil! { Clock.wake(name, at) }
   open_exact_settings() { }
+  ignoring_battery() -> bool { false }
+  open_battery_settings() { }
 }
 
 fn sensible(it: Use) -> [UseWarning] {

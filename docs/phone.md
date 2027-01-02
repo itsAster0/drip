@@ -180,10 +180,12 @@ test "the reminder comes" {
 
 | Call | Does |
 |---|---|
-| `job Name(every:, at:, network:, charging:) { }` | A job. Without `every` and `at` it runs only when it's planned |
+| `job Name(every:, at:, network:, charging:, direct_boot:) { }` | A job. Without `every` and `at` it runs only when it's planned. `direct_boot: true` keeps its non-private schedule in device-protected storage |
 | `Jobs.plan(Remind.name, at: moment)` | Once, about then. A new moment takes the place of the last one, and `nil` takes it away |
 | `Jobs.plan_exactly(Remind.name, at: moment) else ..` | To the minute, or `.Denied` when the user hasn't allowed that |
 | `Jobs.open_exact_settings()` | The page of Android's settings where the user allows it |
+| `Jobs.ignoring_battery()` | Whether Android lets this app run without battery limits |
+| `Jobs.open_battery_settings()` | Android's battery optimization settings (or the app's settings page), without the restricted permission |
 
 What a job can count on:
 
@@ -223,7 +225,7 @@ Tried on emulators with Android 9 and 14, with the app closed. `tools/android-wa
 | A new version of the app comes | All that is planned stays |
 | Another clock or time zone | `at` follows the user, and never comes twice within half a day |
 
-An emulator can't show what makers add: battery managers of their own, lists of apps that may start by themselves. They can hold back more than this.
+An emulator can't show what makers add: battery managers of their own, lists of apps that may start by themselves. They can hold back more than this. Use `Jobs.ignoring_battery()` to check Android's own exemption and `Jobs.open_battery_settings()` to send the user to battery optimization settings without declaring Google Play's restricted `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` permission.
 
 ### How it works
 
@@ -231,8 +233,9 @@ An emulator can't show what makers add: battery managers of their own, lists of 
   could be the same minute.
 - **A moment is an alarm of `AlarmManager`, which hands the job to the `JobScheduler`** when it comes. So waiting for a network, trying again and going on after a restart are
   Android's work in both cases.
-- Android forgets alarms at a restart. So the plans are in a small file, and one receiver reads it after a restart, an update of the app, a new clock, another time zone and each
+- Android forgets alarms at a restart. So the plans are in a small file, and one receiver (`directBootAware`) reads it after a restart (`LOCKED_BOOT_COMPLETED`, `BOOT_COMPLETED`, `USER_UNLOCKED`), an update of the app, a new clock, another time zone and each
   alarm: it runs what is due and sets the next alarm. No script runs for that.
+- **Direct Boot (`direct_boot: true`)**: jobs that opt in mirror only their non-private schedule metadata into device-protected storage so upcoming alarms are re-armed right after a restart before first unlock without touching credential-encrypted storage. Private or sealed app data never enters device-protected storage; once the phone is unlocked, normal scheduling and due jobs resume.
 - **Only two alarms at a time**: the next moment, and the next exact one.
 - **An alarm that is about can come late by three quarters of the time until then**, an hour at most on Android 14, and a phone that sleeps takes all of it. So the plugin asks for one so
   early that it ends 4 minutes after the moment. When Android comes sooner, it asks again. That is 7 short looks at most for a moment tomorrow, and no script runs for them.
@@ -320,6 +323,7 @@ test "a reminder, and the button on it" {
 | `ends_after: 2m` | An end by itself after that time. It isn't a wipe: the same news can come back later |
 | `ongoing: true` | Stays when wiped. Since Android 14 the user can still wipe it, against it |
 | `chip: "5m"` | A short text in the status bar chip on Android 16, with the `POST_PROMOTED_NOTIFICATIONS` permission that the plugin adds. Older Androids ignore it |
+| `direct_boot: true` | Keeps the non-private fields in device-protected storage so Android can restore the notice silently after a restart before first unlock. Never stores `secret` |
 
 ### Loudness
 
@@ -336,6 +340,7 @@ test "a reminder, and the button on it" {
 - `secret` takes one. It stands under the `body`, and **a notice with a `secret` isn't on the lock screen at all**.
 - With `on_lock_screen: true` the app says that it may be there. Then the user's own setting decides: with the `secret`, or only the `title` and the `body`.
 - Notices without a `secret` follow the user's setting too.
+- With `direct_boot: true`, only non-private fields are saved to device-protected storage for silent restoration on `LOCKED_BOOT_COMPLETED` / `BOOT_COMPLETED`. A notice with a `secret` and `on_lock_screen: false` is never stored there, and `secret` itself is never written to device-protected storage.
 
 ### Decisions
 

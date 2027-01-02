@@ -4,8 +4,10 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import drip.plugin.App
+import drip.plugin.Call
 import drip.plugin.Error
 import drip.plugin.Home
 import drip.plugin.Tries
@@ -40,5 +42,29 @@ class JobsAnswer(private val app: App) : Jobs {
             } catch (_: ActivityNotFoundException) {
             }
         }
+    }
+
+    override fun ignoring_battery(call: Call<Boolean>) {
+        val power = app.context.getSystemService(PowerManager::class.java)
+        val ignored = runCatching { power?.isIgnoringBatteryOptimizations(app.context.packageName) == true }.getOrDefault(false)
+        call.done(ignored)
+    }
+
+    override fun open_battery_settings() = app.main {
+        val activity = app.activity ?: return@main
+        for (one in batterySettingsIntents(app.context.packageName)) try {
+            activity.startActivity(one)
+            break
+        } catch (_: ActivityNotFoundException) {
+        } catch (_: SecurityException) {
+        }
+    }
+
+    internal companion object {
+        /** Opens the battery optimization settings list without requiring `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, falling back to app details. */
+        fun batterySettingsIntents(packageName: String): List<Intent> = listOf(
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)),
+        )
     }
 }

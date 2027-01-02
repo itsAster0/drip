@@ -111,6 +111,43 @@ screen Home() {
   button("Hushed") { show(notices.Notice { name: "hushed", news: "1", channel: hushed, title: "Hush" }) }
   button("Take") { Notices.take("lesson") }
   button("What") { there = Notices.there().map(it => "{it.name}: {it.title}, {it.body}").join("; ") }
+  row(gap: 8) {
+    button("Direct") {
+      show(notices.Notice {
+        name: "direct"
+        news: "1"
+        channel: lessons
+        title: "Morning alarm"
+        body: "Time to rise"
+        subtitle: "Alarm"
+        ongoing: true
+        direct_boot: true
+      })
+    }
+    button("Direct secret") {
+      show(notices.Notice {
+        name: "direct-secret"
+        news: "1"
+        channel: messages
+        title: "Private note"
+        body: "Hidden"
+        secret: "top-secret-pin"
+        direct_boot: true
+      })
+    }
+    button("Direct public") {
+      show(notices.Notice {
+        name: "direct-public"
+        news: "1"
+        channel: messages
+        title: "Public header"
+        body: "Public body"
+        secret: "never-in-de"
+        on_lock_screen: true
+        direct_boot: true
+      })
+    }
+  }
 }
 
 fn main() { open(Home()) }

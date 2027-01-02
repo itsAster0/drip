@@ -7,6 +7,8 @@ needs Os("android.app.NotificationManager")
 needs Os("android.app.PendingIntent")
 needs Os("android.content.Context")
 needs Os("android.content.Intent")
+needs Os("android.content.SharedPreferences")
+needs Os("android.content.SharedPreferences$Editor")
 needs Os("android.content.pm.ApplicationInfo")
 needs Os("android.content.pm.PackageManager")
 needs Os("android.content.res.Resources")
@@ -16,10 +18,12 @@ needs Os("android.graphics.Paint")
 needs Os("android.graphics.drawable.Icon")
 needs Os("android.service.notification.StatusBarNotification")
 needs Os("android.util.DisplayMetrics")
+needs Os("org.json.JSONObject")
 
 /// What the phone remembers of a notice that it told. `wiped` says that the user took it away, and not that Android lost it in a restart or an
-/// update. `until` is the moment when it ended by itself, if it has one.
-type Told { key name: text, news: text, wiped: bool = false, until: time? = nil }
+/// update. `until` is the moment when it ended by itself, if it has one. `direct_boot` says whether a non-private copy is in device-protected
+/// storage.
+type Told { key name: text, news: text, wiped: bool = false, until: time? = nil, direct_boot: bool = false }
 
 // Which news each notice told last, the longest ago first. Not in a backup, because another phone hasn't shown them.
 saved(in: .device) told: [Told] = []
@@ -96,8 +100,9 @@ answer Notices {
     if notice.link != "" && !links {
       log("the link of a notice can't work without an `on Links.opened` in the app")
     }
+    let had_de = last?.direct_boot ?? false
     // Before it: if the app is stopped in between, the same one comes back later in silence.
-    keep_told(notice, remember, false)
+    keep_told(notice, remember, false, notice.direct_boot)
     Os.run(
       [os.call(
         manager(),
@@ -112,6 +117,16 @@ answer Notices {
       fail(err)
     }
     if silent { Os.tell([os.drop("notices.channel")]) }
+    // Only non-private metadata goes into device-protected storage, and never a secret-only notice hidden from the lock screen.
+    if notice.direct_boot {
+      if notice.secret == "" || notice.on_lock_screen {
+        Os.tell([keep_direct_boot(notice)], apart: true)
+      } else if had_de {
+        Os.tell([drop_direct_boot(notice.name)], apart: true)
+      }
+    } else if had_de {
+      Os.tell([drop_direct_boot(notice.name)], apart: true)
+    }
   }
   take(name: text) {
     Os.tell([os.call(
@@ -119,6 +134,7 @@ answer Notices {
       "android.app.NotificationManager.cancel(java.lang.String,int)",
       [.Words(name), .Whole(ID)]
     )])
+    if told.find(name)?.direct_boot ?? false { Os.tell([drop_direct_boot(name)], apart: true) }
     wipe(name, nil)
   }
   there() -> [notices.Shown] {
@@ -155,6 +171,7 @@ answer Notices {
 on Os.woken { it =>
   if it.name == PRESSED {
     let notice = word(it.extras["notice"] ?? .Nothing)
+    if told.find(notice)?.direct_boot ?? false { Os.tell([drop_direct_boot(notice)], apart: true) }
     wipe(notice, nil)
     happen(
       Notices.pressed,
@@ -170,17 +187,24 @@ on Os.woken { it =>
     let last = told.find(notice)
     if let one = last {
       let over = if let until = one.until { Clock.now() >= until } else { false }
-      if one.news == news && !over { wipe(notice, news) }
+      if one.news == news {
+        if one.direct_boot { Os.tell([drop_direct_boot(notice)], apart: true) }
+        if !over {
+          wipe(notice, news)
+        } else if one.direct_boot {
+          clear_direct_boot(notice)
+        }
+      }
     }
   }
 }
 
 /// Keeps the news that a notice told, with whether the user wiped it and when it ends by itself.
-fn keep_told(notice: notices.Notice, remember: int, wiped: bool) {
+fn keep_told(notice: notices.Notice, remember: int, wiped: bool, direct_boot: bool) {
   let others = told.filter(it => it.name != notice.name)
   // An app can make up a name for each message.
   told = others.slice(max(others.len - remember + 1, 0), others.len)
-  told.push(Told { name: notice.name, news: notice.news, wiped, until: ends_at(notice) })
+  told.push(Told { name: notice.name, news: notice.news, wiped, until: ends_at(notice), direct_boot })
 }
 
 fn ends_at(notice: notices.Notice) -> time? {
@@ -194,7 +218,17 @@ fn ends_at(notice: notices.Notice) -> time? {
 fn wipe(name: text, news: text?) {
   told = told.map(
     it => if it.name == name && (news == nil || it.news == news) {
-      Told { name: it.name, news: it.news, wiped: true, until: it.until }
+      Told { name: it.name, news: it.news, wiped: true, until: it.until, direct_boot: false }
+    } else {
+      it
+    }
+  )
+}
+
+fn clear_direct_boot(name: text) {
+  told = told.map(
+    it => if it.name == name {
+      Told { name: it.name, news: it.news, wiped: it.wiped, until: it.until, direct_boot: false }
     } else {
       it
     }
@@ -589,4 +623,112 @@ fn part(it: os.Value) -> num {
     .Part(n) => n
     _ => 0.0
   }
+}
+
+fn direct_prefs() -> os.Value {
+  let de = os.call(.App, "android.content.Context.createDeviceProtectedStorageContext()")
+  return os.call(
+    de,
+    "android.content.Context.getSharedPreferences(java.lang.String,int)",
+    [.Words("drip_notices_direct_boot"), .Whole(0)]
+  )
+}
+
+fn put_text(json: os.Value, key: text, value: text) -> os.Value {
+  os.call(
+    json,
+    "org.json.JSONObject.put(java.lang.String,java.lang.Object)",
+    [.Words(key), .Words(value)]
+  )
+}
+
+fn put_int(json: os.Value, key: text, value: int) -> os.Value {
+  os.call(
+    json,
+    "org.json.JSONObject.put(java.lang.String,long)",
+    [.Words(key), .Whole(value)]
+  )
+}
+
+fn put_num(json: os.Value, key: text, value: num) -> os.Value {
+  os.call(
+    json,
+    "org.json.JSONObject.put(java.lang.String,double)",
+    [.Words(key), .Part(value)]
+  )
+}
+
+fn put_bool(json: os.Value, key: text, value: bool) -> os.Value {
+  os.call(
+    json,
+    "org.json.JSONObject.put(java.lang.String,boolean)",
+    [.Words(key), .Yes(value)]
+  )
+}
+
+/// Stores non-private restore metadata in device-protected storage for `NoticesBoot`. Never writes `secret`.
+fn keep_direct_boot(notice: notices.Notice) -> os.Value {
+  let loudness = match notice.channel.loudness {
+    .Quiet => 0
+    .Urgent => 2
+    .Silent => 3
+    _ => 1
+  }
+  var json = os.make("org.json.JSONObject.new()")
+  json = put_int(json, "v", 1)
+  json = put_text(json, "name", notice.name)
+  json = put_text(json, "news", notice.news)
+  json = put_text(json, "channel_id", channel_id(notice.channel))
+  json = put_text(json, "channel_title", notice.channel.title)
+  json = put_int(json, "loudness", loudness)
+  json = put_text(json, "title", notice.title)
+  json = put_text(json, "body", notice.body)
+  json = put_text(json, "subtitle", notice.subtitle)
+  json = put_bool(json, "ongoing", notice.ongoing)
+  json = put_text(json, "chip", notice.chip)
+  json = put_text(json, "link", notice.link)
+  json = put_bool(json, "on_lock_screen", notice.on_lock_screen)
+  if let bar = notice.bar {
+    match bar {
+      .Share(share) => { json = put_num(json, "bar_share", min(1.0, max(0.0, share))) }
+      .Endless => { json = put_bool(json, "bar_endless", true) }
+      _ => { }
+    }
+  }
+  if let timer = notice.timer {
+    match timer {
+      .Up(at) => {
+        json = put_int(json, "timer_ms", round((at - Clock.epoch()) / 1ms))
+        json = put_bool(json, "timer_down", false)
+      }
+      .Down(at) => {
+        json = put_int(json, "timer_ms", round((at - Clock.epoch()) / 1ms))
+        json = put_bool(json, "timer_down", true)
+      }
+      _ => { }
+    }
+  }
+  if let until = ends_at(notice) {
+    json = put_int(json, "ends_at", round((until - Clock.epoch()) / 1ms))
+  }
+  let encoded = os.call(json, "org.json.JSONObject.toString()")
+  let editor = os.call(direct_prefs(), "android.content.SharedPreferences.edit()")
+  let put = os.call(
+    editor,
+    "android.content.SharedPreferences$Editor.putString(java.lang.String,java.lang.String)",
+    [.Words(notice.name), encoded]
+  )
+  return os.call(put, "android.content.SharedPreferences$Editor.commit()")
+}
+
+fn drop_direct_boot(name: text) -> os.Value {
+  let prefs = direct_prefs()
+  let has = os.call(prefs, "android.content.SharedPreferences.contains(java.lang.String)", [.Words(name)])
+  let editor = os.call(prefs, "android.content.SharedPreferences.edit()")
+  let removed = os.call(
+    editor,
+    "android.content.SharedPreferences$Editor.remove(java.lang.String)",
+    [.Words(name)]
+  )
+  return os.pick(has, os.call(removed, "android.content.SharedPreferences$Editor.commit()"), .Nothing)
 }

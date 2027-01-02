@@ -72,6 +72,7 @@ fn every_effect_has_its_code_and_its_permission() {
         "android.permission.RECEIVE_BOOT_COMPLETED",
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.POST_PROMOTED_NOTIFICATIONS",
+        "plugin.notices_android.NoticesBoot",
         "plugin.os.Waking",
         "plugin.links_android.OwnLinks",
         "android.permission.WRITE_EXTERNAL_STORAGE",

@@ -13,6 +13,7 @@ import java.util.concurrent.Executors
 /** Android starts it for a job, also when the app is closed. */
 internal class JobsService : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
+        if (!Plans.isUnlocked(this)) return false
         val name = params.extras.getString("job") ?: return false
         val wakes = (application as? Home)?.wakes ?: return false
         // Android may ask twice: for its time and for a moment, or again after it lost patience. One run is the answer to all.
@@ -29,12 +30,12 @@ internal class JobsService : JobService() {
     override fun onStopJob(params: JobParameters): Boolean {
         val name = params.extras.getString("job") ?: return false
         waiting[name]?.removeAll { it.second.jobId == params.jobId }
-        return Plans.of(this).has(name)
+        return Plans.isUnlocked(this) && Plans.of(this).has(name)
     }
 
     private fun ended(name: String, well: Boolean) {
         // One that is gone from the app would fail for ever.
-        val again = !well && Plans.of(this).has(name)
+        val again = !well && Plans.isUnlocked(this) && Plans.of(this).has(name)
         for ((service, params) in waiting.remove(name).orEmpty()) service.jobFinished(params, again)
     }
 
@@ -48,7 +49,7 @@ internal class JobsService : JobService() {
 /** One after the other, for everything that reads or writes the plans. */
 internal val later = Executors.newSingleThreadExecutor { run -> Thread(run, "jobs").apply { isDaemon = true } }
 
-/** An alarm, a restart, a new version of the app, or another clock. */
+/** An alarm, a restart (including before first unlock), a new version of the app, or another clock. */
 internal class Moments : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         // It reads and writes a file, so not on the main thread.

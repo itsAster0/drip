@@ -1,14 +1,22 @@
 package drip.test
 
+import android.accessibilityservice.AccessibilityService
+import android.content.ComponentName
+import android.content.ContextWrapper
+import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.os.PowerManager
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.TextView
 import drip.demo.DemoActivity
+import drip.plugin.Word
 import drip.renderer.BoxPart
 import drip.renderer.Content
 import drip.renderer.ScrollPart
@@ -18,6 +26,10 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import org.json.JSONObject
+import plugin.background_android.JobsAnswer
+import plugin.background_android.Moments
+import plugin.background_android.Plans
 import plugin.hears.Heard
 import plugin.stand_in.Vtop
 
@@ -1746,5 +1758,134 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         settle()
         same(wantW, main { (showing("Probe")!!.parent as View).width }, "tablet stays unchanged after Display.use")
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "background_android direct boot restores alarms without touching locked storage" to {
+        val base = runner.targetContext
+        val deDir = base.createDeviceProtectedStorageContext().noBackupFilesDir
+        val ceDir = base.noBackupFilesDir
+        val directFile = File(deDir, Plans.DIRECT_FILE)
+        val ceFile = File(ceDir, Plans.FILE)
+        directFile.delete()
+        ceFile.delete()
+        try {
+            // Manifest declares Moments as directBootAware.
+            val receiverInfo = base.packageManager.getReceiverInfo(ComponentName(base, Moments::class.java), 0)
+            check(receiverInfo.directBootAware) { "Moments must be directBootAware" }
+
+            // Populate one direct_boot job and one normal job while unlocked.
+            var unlocked = true
+            val ceAccessesWhileLocked = AtomicInteger()
+            val guarded = object : ContextWrapper(base) {
+                override fun getNoBackupFilesDir(): File {
+                    if (!unlocked) {
+                        ceAccessesWhileLocked.incrementAndGet()
+                        throw IllegalStateException("CE storage locked")
+                    }
+                    return super.getNoBackupFilesDir()
+                }
+                override fun getFilesDir(): File {
+                    if (!unlocked) {
+                        ceAccessesWhileLocked.incrementAndGet()
+                        throw IllegalStateException("CE storage locked")
+                    }
+                    return super.getFilesDir()
+                }
+                override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+                    if (!unlocked) {
+                        ceAccessesWhileLocked.incrementAndGet()
+                        throw IllegalStateException("CE storage locked")
+                    }
+                    return super.getSharedPreferences(name, mode)
+                }
+            }
+            val now = System.currentTimeMillis()
+            val writer = Plans.createForTest(guarded) { unlocked }
+            writer.know(listOf(
+                Word("background.job", "boot.DirectFuture", mapOf("direct_boot" to true, "network" to false, "charging" to false)),
+                Word("background.job", "boot.DirectDue", mapOf("direct_boot" to true, "network" to false, "charging" to false)),
+                Word("background.job", "boot.NormalOnly", mapOf("direct_boot" to false, "network" to false, "charging" to false)),
+            ))
+            writer.plan("boot.DirectFuture", now + 60 * 60_000L, false)
+            writer.plan("boot.NormalOnly", now + 30 * 60_000L, false)
+
+            // DE file mirrors ONLY direct_boot jobs and omits the script word blob.
+            check(directFile.isFile) { "direct boot file should exist" }
+            val mirrored = JSONObject(directFile.readText())
+            check(mirrored.has("boot.DirectFuture")) { "DirectFuture missing in DE file: $mirrored" }
+            check(mirrored.has("boot.DirectDue")) { "DirectDue missing in DE file: $mirrored" }
+            check(!mirrored.has("boot.NormalOnly")) { "NormalOnly must not be in DE file: $mirrored" }
+            check(!mirrored.getJSONObject("boot.DirectFuture").has("word")) { "word field must not be in DE file" }
+
+            // Simulate a due moment saved in CE & DE before reboot, then reboot into Direct Boot (locked).
+            val ceJson = JSONObject(ceFile.readText())
+            ceJson.getJSONObject("boot.DirectDue").put("moment", now - 5_000L)
+            ceFile.writeText(ceJson.toString())
+            mirrored.getJSONObject("boot.DirectDue").put("moment", now - 5_000L)
+            directFile.writeText(mirrored.toString())
+
+            unlocked = false
+            val rebooted = Plans.createForTest(guarded) { unlocked }
+            // Simulate LOCKED_BOOT_COMPLETED while locked: must NOT touch CE storage or crash.
+            rebooted.look()
+            same(0, ceAccessesWhileLocked.get(), "CE storage must not be touched while locked")
+            same(false, rebooted.has("boot.NormalOnly"), "has() must not touch CE while locked")
+            same(0, ceAccessesWhileLocked.get(), "CE storage still untouched")
+
+            // Now simulate USER_UNLOCKED / BOOT_COMPLETED in the same process: CE loads seamlessly and due job dispatches.
+            unlocked = true
+            rebooted.look()
+            same(true, rebooted.has("boot.NormalOnly"), "CE plans loaded after unlock")
+            same(true, rebooted.has("boot.DirectFuture"), "DirectFuture present after unlock")
+            val afterCe = JSONObject(ceFile.readText())
+            check(!afterCe.getJSONObject("boot.DirectDue").has("moment")) { "due moment should be dispatched after unlock" }
+            // Removing all direct_boot jobs deletes the DE mirror file.
+            rebooted.know(listOf(Word("background.job", "boot.NormalOnly", mapOf("direct_boot" to false, "network" to false, "charging" to false))))
+            check(!directFile.exists()) { "DE file should be removed when no direct_boot jobs remain" }
+        } finally {
+            directFile.delete()
+            ceFile.delete()
+            base.getSystemService(android.app.job.JobScheduler::class.java).cancelAll()
+        }
+    },
+
+    "wakes: battery exemption status and settings helper" to {
+        val power = activity.getSystemService(PowerManager::class.java)
+        val initial = power.isIgnoringBatteryOptimizations("drip.demo")
+        // Manifest must NOT request Play-restricted REQUEST_IGNORE_BATTERY_OPTIMIZATIONS.
+        val info = activity.packageManager.getPackageInfo("drip.demo", PackageManager.GET_PERMISSIONS)
+        check(info.requestedPermissions?.contains("android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS") != true) {
+            "must not request REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
+        }
+        val intents = JobsAnswer.batterySettingsIntents("drip.demo")
+        same(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS, intents[0].action, "primary settings intent")
+        same(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, intents[1].action, "fallback settings intent")
+        same("package:drip.demo", intents[1].dataString, "fallback package URI")
+
+        try {
+            runner.uiAutomation.executeShellCommand("dumpsys deviceidle whitelist -drip.demo").close()
+            until("not exempt") { !power.isIgnoringBatteryOptimizations("drip.demo") }
+            press("Battery")
+            shows("battery limited")
+
+            runner.uiAutomation.executeShellCommand("dumpsys deviceidle whitelist +drip.demo").close()
+            until("exempt") { power.isIgnoringBatteryOptimizations("drip.demo") }
+            press("Battery")
+            shows("battery free")
+
+            // Tapping Battery settings opens Android Settings without crashing.
+            press("Battery settings")
+            until("settings opened") { runner.uiAutomation.rootInActiveWindow?.packageName == "com.android.settings" }
+            runner.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            until("returned to app") {
+                runner.uiAutomation.rootInActiveWindow?.packageName == "drip.demo" &&
+                    activity.window.decorView.hasWindowFocus()
+            }
+            shows("battery free")
+            same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+        } finally {
+            val restore = if (initial) "+drip.demo" else "-drip.demo"
+            runner.uiAutomation.executeShellCommand("dumpsys deviceidle whitelist $restore").close()
+        }
     },
 )
