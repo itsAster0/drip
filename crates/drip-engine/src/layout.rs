@@ -440,7 +440,9 @@ struct Paint {
     slot: u32,
     /// The last `place` it was sent, which for a leaf is inside its pad.
     place: Option<[i32; 4]>,
-    scroll: Option<(bool, [i32; 2])>,
+    /// Whether a scroll clips across its scroll axis (true by default).
+    clip_cross: bool,
+    scroll: Option<(bool, bool, [i32; 2])>,
     /// Where a scroll is, from the left and the top: as the renderer said, or as it was told since then. It may be closed before it
     /// shows that and says so.
     scrolled: Option<[i32; 2]>,
@@ -848,6 +850,7 @@ impl Tree {
             regroup: true,
             slot: 0,
             place: None,
+            clip_cross: true,
             scroll: None,
             scrolled: None,
             shift: [0; 2],
@@ -2102,8 +2105,28 @@ impl Tree {
         Some((place, size))
     }
 
+    /// Whether a scroll clips across its scroll axis (default `true`).
+    pub fn set_scroll_clip(&mut self, id: Id, clip_cross: bool) -> Result<(), Refused> {
+        let n = self.known_scroll(id)?;
+        if self.paint[n].clip_cross != clip_cross {
+            self.paint[n].clip_cross = clip_cross;
+            self.mark_stale(id);
+        }
+        Ok(())
+    }
+
+    /// Converts a non-negative finite `inset` in Drip units into whole pixels.
+    pub(super) fn inset_px(&self, inset: f64) -> i64 {
+        let pixels = inset * f64::from(self.unit);
+        if pixels.is_finite() && pixels > 0.0 {
+            solve::whole(pixels).min(1e6) as i64
+        } else {
+            0
+        }
+    }
+
     /// Computes the logical scroll offset along `scroll`'s axis to align `[start .. start + len]` at `at` (`0` Start, `1` Center, `2` End).
-    /// Accounts for `scroll`'s padding (including bars and keyboard when `clear`), `sticky` header height, and clamping to `[0, max_scroll]`.
+    /// Accounts for `scroll`'s padding (including bars and keyboard when `clear`), `sticky` header height, `inset` in units, and clamping to `[0, max_scroll]`.
     pub fn scroll_target(
         &self,
         scroll: Id,
@@ -2111,6 +2134,7 @@ impl Tree {
         len: i64,
         at: u8,
         sticky: i64,
+        inset: f64,
     ) -> Option<i64> {
         let n = self.known(scroll).ok()?;
         let axis = match self.nodes[n].kind {
@@ -2122,8 +2146,9 @@ impl Tree {
         let inside = i64::from(self.nodes[n].inside[axis]).max(0);
         let max_scroll = (inside - view).max(0);
         let pads = self.pads(n, axis);
-        let vis_start = pads[0] as i64 + sticky;
-        let vis_end = (view - pads[1] as i64).max(vis_start);
+        let inset_px = self.inset_px(inset);
+        let vis_start = pads[0] as i64 + sticky + inset_px;
+        let vis_end = (view - pads[1] as i64 - inset_px).max(vis_start);
         let goal = match at {
             1 => start + len / 2 - (vis_start + (vis_end - vis_start) / 2),
             2 => start + len - vis_end,

@@ -493,7 +493,7 @@ fn a_scroll_is_as_large_inside_as_its_children() {
     // 0.8 of 300 - 10.
     assert_eq!(place(&tree, kids[1]), [247, 5, 232, 20]);
     assert_eq!(tree.size(text).unwrap(), [232, 20]);
-    assert_eq!(screen.nodes[&across].scroll, Some((true, [726, 30])));
+    assert_eq!(screen.nodes[&across].scroll, Some((true, true, [726, 30])));
     assert_eq!(screen.nodes[&across].scrolled, [0, 0]);
 
     // From right to left the start is at the right, and it stays there when more comes.
@@ -1703,7 +1703,7 @@ fn check_screen(tree: &Tree, screen: &Screen) {
                 paint.says.now.as_deref().cloned().unwrap_or_default()
             );
             if let Some(Kind::Scroll { across }) = node.kind {
-                assert_eq!(shown.scroll, Some((across, node.inside)));
+                assert_eq!(shown.scroll, Some((across, paint.clip_cross, node.inside)));
             }
         }
         left.extend(kids);
@@ -2135,7 +2135,7 @@ impl Rows {
     fn finger(&mut self, by: i32) {
         let axis = self.list.axis;
         let node = self.screen.nodes.get_mut(&self.scroll).unwrap();
-        let furthest = node.scroll.unwrap().1[axis] - node.place[2 + axis];
+        let furthest = node.scroll.unwrap().2[axis] - node.place[2 + axis];
         node.scrolled[axis] = (node.scrolled[axis] + by).clamp(0, furthest.max(0));
         self.list.scrolled(&self.tree, node.scrolled);
     }
@@ -2460,7 +2460,7 @@ fn a_header_stays_until_the_next_one_comes() {
                 kid.clone()
             };
             let (at, made) = (node.scrolled[Y], rows.list.made());
-            let furthest = node.scroll.unwrap().1[Y] - 500;
+            let furthest = node.scroll.unwrap().2[Y] - 500;
             let name = |shown: &Shown| match &shown.content {
                 Some(Content::Phone { name, .. }) => name.parse::<usize>().unwrap(),
                 _ => unreachable!(),
@@ -5480,5 +5480,86 @@ fn widest_word_joins_styled_pieces_and_splits_at_pictures() {
     assert_eq!(
         pic_w, 50,
         "max(hi=20, pic=40, there=50) = 50, not hithere=70"
+    );
+}
+
+#[test]
+fn scroll_clip_cross_toggles_and_re_emits() {
+    let mut tree = Tree::new();
+    tree.set_window(300, 200, 1.0, false);
+    let box_node = put(&mut tree, WINDOW, Kind::Box, sized(FILL, FILL));
+    assert_eq!(
+        tree.set_scroll_clip(box_node, false),
+        Err(Refused::OtherPart)
+    );
+
+    let sc = put(
+        &mut tree,
+        box_node,
+        Kind::Scroll { across: true },
+        sized(FILL, Size::Fixed(60.0)),
+    );
+    put(
+        &mut tree,
+        sc,
+        Kind::Box,
+        sized(Size::Fixed(500.0), Size::Fixed(40.0)),
+    );
+
+    let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+    let mut screen = Screen::new();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(screen.nodes[&sc].scroll, Some((true, true, [500, 60])));
+    assert!(!format!("{screen}").contains("!clip_cross"));
+
+    tree.set_scroll_clip(sc, false).unwrap();
+    let bytes = tree.present(ruler).unwrap();
+    assert!(!bytes.is_empty());
+    screen.apply(&bytes).unwrap();
+    assert_eq!(screen.nodes[&sc].scroll, Some((true, false, [500, 60])));
+    assert!(format!("{screen}").contains("!clip_cross"));
+
+    // Setting the same value again produces no changes.
+    tree.set_scroll_clip(sc, false).unwrap();
+    assert!(tree.present(ruler).unwrap().is_empty());
+
+    // Toggling back to true re-emits.
+    tree.set_scroll_clip(sc, true).unwrap();
+    let bytes = tree.present(ruler).unwrap();
+    assert!(!bytes.is_empty());
+    screen.apply(&bytes).unwrap();
+    assert_eq!(screen.nodes[&sc].scroll, Some((true, true, [500, 60])));
+}
+
+#[test]
+fn scroll_target_respects_inset_and_clamps() {
+    let mut tree = Tree::new();
+    tree.set_window(200, 400, 2.0, false); // unit = 2.0
+    let sc = put(
+        &mut tree,
+        WINDOW,
+        Kind::Scroll { across: false },
+        sized(FILL, FILL),
+    );
+    put(&mut tree, sc, Kind::Box, sized(FILL, Size::Fixed(1000.0)));
+    let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+    let _ = tree.present(ruler).unwrap();
+    // Viewport height = 400px, inside = 2000px, max_scroll = 1600px.
+    // Target at start=600px, len=100px. inset=32 units -> 64px.
+    assert_eq!(tree.scroll_target(sc, 600, 100, 0, 0, 0.0), Some(600));
+    assert_eq!(tree.scroll_target(sc, 600, 100, 0, 0, 32.0), Some(536));
+    // End: vis_end = 400 - 64 = 336 -> goal = 600 + 100 - 336 = 364.
+    assert_eq!(tree.scroll_target(sc, 600, 100, 2, 0, 32.0), Some(364));
+    // Center: symmetric inset keeps center at 200 -> goal = 650 - 200 = 450.
+    assert_eq!(tree.scroll_target(sc, 600, 100, 1, 0, 32.0), Some(450));
+    // Clamping near 0 and max_scroll.
+    assert_eq!(tree.scroll_target(sc, 20, 100, 0, 0, 32.0), Some(0));
+    assert_eq!(tree.scroll_target(sc, 1920, 80, 2, 0, 32.0), Some(1600));
+    // Negative, NaN, and infinite insets fall back to 0.
+    assert_eq!(tree.scroll_target(sc, 600, 100, 0, 0, -20.0), Some(600));
+    assert_eq!(tree.scroll_target(sc, 600, 100, 0, 0, f64::NAN), Some(600));
+    assert_eq!(
+        tree.scroll_target(sc, 600, 100, 0, 0, f64::INFINITY),
+        Some(600)
     );
 }

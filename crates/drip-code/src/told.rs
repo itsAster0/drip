@@ -104,6 +104,7 @@ things! {
         ACROSS 2, "across" Bool;
         /// What something follows it by.
         NUMBER 3, "scroll" Int;
+        CLIP_CROSS 4, "clip_cross" Bool;
     }
     grid "draw.grid" dressed true { SITE 0, "site" Int; NAMED 1, "look" Int; COLUMNS 2, "columns" Int; }
     /// The box around a view that has a look.
@@ -276,7 +277,7 @@ things! {
     over "screen.over" {}
     toast "screen.toast" { SCREEN 0, "" Kept; }
     still "screen.still" { SCREEN 0, "" Kept; WIDTH 1, "" Num; HEIGHT 2, "" Num; DARK 3, "" Bool; }
-    scroll_show "scroll.show" { NUMBER 0, "" Int; KEY 1, "" Any; AT 2, "" Case(3); PRIVATE 3, "" Bool; }
+    scroll_show "scroll.show" { NUMBER 0, "" Int; KEY 1, "" Any; AT 2, "" Case(3); PRIVATE 3, "" Bool; INSET 4, "inset" Num; }
     slip_show "slip.show" { NUMBER 0, "" Int; }
     display "display.size" { SIZE 0, "" Case(4); }
 
@@ -531,6 +532,9 @@ impl Thing {
     /// Whether 0 there says no more than leaving it out. Of a field of a look one slot has to be there, or it isn't set. So this needs the
     /// number of the input that was told before it.
     pub fn may_leave_out(&self, at: u16, before: Option<u16>) -> bool {
+        if self.name == "draw.scroll" && at == scroll::CLIP_CROSS {
+            return false;
+        }
         match look_of(at).filter(|_| self.dressed) {
             Some((field, _)) => {
                 if field.id == field::ABOVE_FLIGHTS {
@@ -658,5 +662,7 @@ mod tests {
         let phone = thing("draw.phone").unwrap();
         assert!(!phone.may_leave_out(VALUES, Some(phone::CLASS)));
         assert!(!thing("draw.item").unwrap().may_leave_out(0, None));
+        let scroll = thing("draw.scroll").unwrap();
+        assert!(!scroll.may_leave_out(scroll::CLIP_CROSS, Some(scroll::NUMBER)));
     }
 }

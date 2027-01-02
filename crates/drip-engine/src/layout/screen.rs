@@ -31,8 +31,8 @@ pub struct Shown {
     pub zoom: [f32; 2],
     /// Visual effects on a box or holder.
     pub effects: Vec<Effect>,
-    /// Across or down, and the size of what is inside.
-    pub scroll: Option<(bool, [i32; 2])>,
+    /// Across or down, whether the cross axis is clipped, and the size of what is inside.
+    pub scroll: Option<(bool, bool, [i32; 2])>,
     pub scrolled: [i32; 2],
     /// What changes by itself or with a finger.
     pub follows: Vec<Follow>,
@@ -174,7 +174,7 @@ impl Screen {
         }
         // Only now, because a scroll can move before or after what is inside changes its size.
         for node in self.nodes.values_mut() {
-            if let Some((_, inside)) = node.scroll {
+            if let Some((_, _, inside)) = node.scroll {
                 for axis in 0..2 {
                     let furthest = (inside[axis] - node.place[2 + axis]).max(0);
                     node.scrolled[axis] = node.scrolled[axis].clamp(0, furthest);
@@ -343,7 +343,7 @@ impl Screen {
             }
             change::SCROLL => {
                 let node = self.node(r, &[6])?;
-                node.scroll = Some((Wire::get(r)?, size(r)?));
+                node.scroll = Some((Wire::get(r)?, Wire::get(r)?, size(r)?));
             }
             change::SCROLL_TO => {
                 let node = self.node(r, &[6])?;

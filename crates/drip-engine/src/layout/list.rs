@@ -479,13 +479,14 @@ impl List {
         }
     }
 
-    /// Target logical scroll offset to place `row` (or `sub = Some((rel_start, rel_len))` within `row`) at `at` (`0` Start, `1` Center, `2` End).
+    /// Target logical scroll offset to place `row` (or `sub = Some((rel_start, rel_len))` within `row`) at `at` (`0` Start, `1` Center, `2` End) with `inset` units of edge clearance.
     pub fn target_for(
         &self,
         tree: &Tree,
         row: usize,
         at: u8,
         sub: Option<(i64, i64)>,
+        inset: f64,
     ) -> Option<i64> {
         let count = self.lengths.len();
         if row >= count {
@@ -518,8 +519,9 @@ impl List {
         } else {
             0
         };
-        let vis_start = pads[0] as i64 + sticky;
-        let vis_end = (view - pads[1] as i64).max(vis_start);
+        let inset_px = tree.inset_px(inset);
+        let vis_start = pads[0] as i64 + sticky + inset_px;
+        let vis_end = (view - pads[1] as i64 - inset_px).max(vis_start);
         let goal = match at {
             1 => start + len / 2 - (vis_start + (vis_end - vis_start) / 2),
             2 => start + len - vis_end,

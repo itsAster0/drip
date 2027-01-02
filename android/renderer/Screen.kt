@@ -309,7 +309,7 @@ internal class Screen(
             SHOW_INPUT -> (view as InputPart).show(change.value as Field)
             SELECT -> (view as InputPart).select(change.a, change.b, change.c)
             SHOW_SCROLL -> {
-                (view as ScrollPart).show(change.flag, change.a, change.b)
+                (view as ScrollPart).show(change.flag, change.c != 0, change.a, change.b)
                 unsettled += view
             }
             SCROLL_TO -> {
@@ -909,7 +909,13 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
                 when (child) {
                     is BoxPart -> child.clipChildrenForSnapshot(canvas)
                     is ScrollPart -> {
-                        canvas.clipRect(0, 0, child.width, child.height)
+                        if (child.clipsCross) {
+                            canvas.clipRect(0, 0, child.width, child.height)
+                        } else if (child.sideways) {
+                            canvas.clipRect(0, -CROSS_OVERHANG, child.width, child.height + CROSS_OVERHANG)
+                        } else {
+                            canvas.clipRect(-CROSS_OVERHANG, 0, child.width + CROSS_OVERHANG, child.height)
+                        }
                         canvas.translate(-child.scrollX.toFloat(), -child.scrollY.toFloat())
                     }
                 }

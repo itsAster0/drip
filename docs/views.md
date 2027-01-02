@@ -1219,6 +1219,8 @@ screen Day(slots: [Slot], now: text) {
 - **Missing or empty keys do nothing.** In development they log once (without printing `private` values); in a release they stay silent. After a bug or `else undo` in the same event, `show` never happened.
 - **The first row that is seen** is readable with `on where.first { key => .. }`. It gives a `ScrollKey?`: its `text` (when `is_text`) or its `number`, or `nil` when there is none. A `new` type of `text` or `int` arrives as its raw text or number. It fires only when that row changes, never once for each frame, and never draws the list again for scrolling within the same row.
 - **Nested, sideways, RTL, keyboard and screen readers.** `where.show` targets the scroll carrying `where`; if the marked part sits inside an inner scroll, that inner scroll aligns first. Sideways scrolls align from reading start in both LTR and RTL. When a scroll fills the page behind the keyboard or bars, `.Center` and `.End` align within the unobstructed area above the keyboard. Android sends spaced `TYPE_VIEW_SCROLLED` events so a screen reader updates focus bounds without stealing focus from a button outside the scroll.
+- **Edge clearance (`inset`).** Pass `inset: 64` to keep the target clear of a floating header or bar: `.Start` places it `inset` units below the top (or past reading start on a sideways scroll), `.End` places it `inset` units above the bottom (or before reading end), and `.Center` centers within the inset region, all clamped to `[0, max_scroll]`. Works on `scroll` (upright, sideways, LTR/RTL) and `list` (including unbuilt rows with unknown heights). `has scroll.inset` checks whether a build supports it.
+- **Cross-axis overhang (`clip_cross`).** A `scroll` clips both axes by default (`clip_cross: true`). Passing `clip_cross: false` clips only along the scroll axis so shadows or overhanging badges above/below a sideways row (or beside an upright scroll) draw unclipped while scrolled-off items stay clipped along the scroll axis. `has scroll.clip_cross` checks whether a build supports it.
 - **Tests and recordings.** In `drip test`, `shows("..")` sees the rows built by a `list`, `visible("..")` checks whether a text is actually inside the viewport of enclosing `scroll`s and `list`s, and `on scroll.past` settles after `show`. Recordings replay `show` from the triggering event and never write private keys.
 
 ### Capturing a part on screen
@@ -1231,7 +1233,7 @@ screen Day(slots: [Slot], now: text) {
 | Decision | Reason |
 |---|---|
 | `mark: key` on any drawn part or view, plus automatic keys on `list` items | `list` rows ahead of the viewport aren't built yet, so their body hasn't run; matching the item's key finds unbuilt rows with zero per-draw cost |
-| `where.show(key, at: .Start \| .Center \| .End)` on `Scrolled` | Reuses `scrolled()`, matches `Align`/`Justify` naming (`Start`, `Center`, `End`), and needs no stale scroll offset from a plain `scroll` |
+| `where.show(key, at: .Start \| .Center \| .End, inset: 0)` on `Scrolled` | Reuses `scrolled()`, matches `Align`/`Justify` naming (`Start`, `Center`, `End`), adds optional edge clearance for floating bars, and needs no stale scroll offset from a plain `scroll` |
 | Event call (`tells`), not a view input | One-shot command: never fights a finger on later redraws, and rolls back on `else undo` or a bug |
 | Automatic jump on first draw, smooth later, `Refine` (`way = 2`) for unknown list heights | No flicker on open; smooth glides converge to exact heights without ever overriding a finger touch |
 

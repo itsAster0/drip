@@ -176,6 +176,7 @@ impl<I: Interpreter + Draws> Live<I> {
                         _ => String::new(),
                     };
                     let at = told.int(line, told::scroll_show::AT).clamp(0, 2) as u8;
+                    let inset = told.num(line, told::scroll_show::INSET);
                     let is_private = told.is_true(line, told::scroll_show::PRIVATE);
                     let req = ScrollShow {
                         view: task.view,
@@ -183,6 +184,7 @@ impl<I: Interpreter + Draws> Live<I> {
                         scroll,
                         key,
                         at,
+                        inset,
                         is_private,
                     };
                     self.views.scroll_shows.retain(|it| {
@@ -1584,12 +1586,13 @@ impl<I: Interpreter + Draws> Live<I> {
                 }
                 continue;
             }
-            let (node, told, key_slot, key, at, sent_to, refines) = (
+            let (node, told, key_slot, key, at, inset, sent_to, refines) = (
                 rows.node,
                 rows.told,
                 rows.key_slot,
                 seek.key.clone(),
                 seek.at,
+                seek.inset,
                 seek.sent_to,
                 seek.refines,
             );
@@ -1603,7 +1606,7 @@ impl<I: Interpreter + Draws> Live<I> {
             let (made, exact, list_at, speed, to_xy) = {
                 let rows = self.views.lists[list_idx].as_ref().expect("its rows");
                 let list = rows.list.as_ref().expect("its list");
-                let Some(exact) = list.target_for(tree, row, at, sub) else {
+                let Some(exact) = list.target_for(tree, row, at, sub, inset) else {
                     continue;
                 };
                 (
@@ -1664,7 +1667,8 @@ impl<I: Interpreter + Draws> Live<I> {
                     continue;
                 };
                 rebuilt |= self.scroll_list_to(
-                    out, tree, measure, list_idx, row, &req.key, req.at, was_made, smooth,
+                    out, tree, measure, list_idx, row, &req.key, req.at, req.inset, was_made,
+                    smooth,
                 )?;
                 continue;
             }
@@ -1686,6 +1690,7 @@ impl<I: Interpreter + Draws> Live<I> {
                     row,
                     &req.key,
                     req.at,
+                    0.0,
                     inner_made,
                     inner_smooth,
                 )?;
@@ -1714,7 +1719,7 @@ impl<I: Interpreter + Draws> Live<I> {
             let mut overrides: Vec<(Id, [i32; 2])> = Vec::new();
             for mid in mids {
                 if let Some(logical) =
-                    self.scroll_node_target(tree, mid, target, req.at, &overrides)
+                    self.scroll_node_target(tree, mid, target, req.at, 0.0, &overrides)
                 {
                     let mid_way = if tree.is_made(mid) {
                         ScrollWay::Smooth
@@ -1726,7 +1731,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 }
             }
             if let Some(logical) =
-                self.scroll_node_target(tree, scroll_node, target, req.at, &overrides)
+                self.scroll_node_target(tree, scroll_node, target, req.at, req.inset, &overrides)
             {
                 let way = if smooth {
                     ScrollWay::Smooth
@@ -1756,6 +1761,7 @@ impl<I: Interpreter + Draws> Live<I> {
         row: usize,
         key: &str,
         at: u8,
+        inset: f64,
         was_made: bool,
         smooth: bool,
     ) -> Result<bool, Mistake> {
@@ -1767,7 +1773,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 let Some(list) = rows.list.as_ref() else {
                     return Ok(false);
                 };
-                let Some(goal) = list.target_for(tree, row, at, sub) else {
+                let Some(goal) = list.target_for(tree, row, at, sub, inset) else {
                     return Ok(false);
                 };
                 (list.made().contains(&row), goal, list.offset_to_xy(goal))
@@ -1777,6 +1783,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 row,
                 key: key.to_owned(),
                 at,
+                inset,
                 sent_to: goal,
                 refines: 0,
             });
@@ -1794,7 +1801,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 let Some(list) = rows.list.as_ref() else {
                     return Ok(rebuilt);
                 };
-                let Some(goal) = list.target_for(tree, row, at, sub) else {
+                let Some(goal) = list.target_for(tree, row, at, sub, inset) else {
                     return Ok(rebuilt);
                 };
                 (
@@ -1821,7 +1828,7 @@ impl<I: Interpreter + Draws> Live<I> {
             let Some(list) = rows.list.as_mut() else {
                 return Ok(rebuilt);
             };
-            let Some(goal) = list.target_for(tree, row, at, sub) else {
+            let Some(goal) = list.target_for(tree, row, at, sub, inset) else {
                 return Ok(rebuilt);
             };
             list.jump_to(goal);
@@ -1954,6 +1961,7 @@ impl<I: Interpreter + Draws> Live<I> {
         scroll: Id,
         target: Id,
         at: u8,
+        inset: f64,
         overrides: &[(Id, [i32; 2])],
     ) -> Option<[i32; 2]> {
         let axis = tree.scroll_axis(scroll)?;
@@ -1964,7 +1972,7 @@ impl<I: Interpreter + Draws> Live<I> {
         } else {
             (i64::from(pos[axis]), i64::from(size[axis]))
         };
-        let goal = tree.scroll_target(scroll, start, len, at, 0)?;
+        let goal = tree.scroll_target(scroll, start, len, at, 0, inset)?;
         let mut to = [0; 2];
         to[axis] = goal.clamp(0, 1 << 29) as i32;
         Some(to)

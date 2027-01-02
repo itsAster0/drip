@@ -124,7 +124,13 @@ internal fun drawChildrenSnapshot(group: ViewGroup, canvas: Canvas) {
                 drawChildrenSnapshot(child, canvas)
             }
             is ScrollPart -> {
-                canvas.clipRect(0, 0, child.width, child.height)
+                if (child.clipsCross) {
+                    canvas.clipRect(0, 0, child.width, child.height)
+                } else if (child.sideways) {
+                    canvas.clipRect(0, -CROSS_OVERHANG, child.width, child.height + CROSS_OVERHANG)
+                } else {
+                    canvas.clipRect(-CROSS_OVERHANG, 0, child.width + CROSS_OVERHANG, child.height)
+                }
                 canvas.translate(-child.scrollX.toFloat(), -child.scrollY.toFloat())
                 drawChildrenSnapshot(child, canvas)
             }

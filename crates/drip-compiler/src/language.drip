@@ -2838,8 +2838,8 @@ pub view input(
   select: (Selection) -> nil = no_selection
   set: (text) -> nil
 ) { }
-/// Can be moved when what is inside has no room.
-pub view scroll(across: bool = false, scroll: Scrolled? = nil, body: view) { }
+/// Can be moved when what is inside has no room. Set `clip_cross: false` to let shadows or overhanging parts draw outside across the scroll direction while still clipping along it.
+pub view scroll(across: bool = false, scroll: Scrolled? = nil, clip_cross: bool = true, body: view) { }
 
 pub view column(body: view) { }
 pub view row(body: view) { }
@@ -3489,7 +3489,8 @@ pub fn show(self: Slip) { touched += 1 }
 /// Where in a `scroll` or `list` to put a part when scrolling to it.
 pub enum ScrollAt { Start, Center, End }
 /// Scrolls the `scroll` or `list` with this handle to the part with `mark: key` (or the `list` row with this key).
-pub fn show<K>(self: Scrolled, key: K, at: ScrollAt = .Start) { touched += 1 }
+/// `inset` leaves that many units of clearance from the viewport edges (such as for a floating header).
+pub fn show<K>(self: Scrolled, key: K, at: ScrollAt = .Start, inset: num = 0) { touched += 1 }
 /// Display size presets for phones. Tablets keep their own size, and the user's letter size stays.
 pub enum DisplaySize {
   /// The phone's own display size.

@@ -13,6 +13,7 @@ pub(super) struct Seek {
     pub row: usize,
     pub key: String,
     pub at: u8,
+    pub inset: f64,
     pub sent_to: i64,
     pub refines: u8,
 }

@@ -152,7 +152,8 @@ class Writer {
         purpose: Int = 0, bits: Int = 0, most: Int = 0, enter: Int = 0,
     ) = u8(9).i32(node).i32(run).text(value).text(hint).font(font).ink(hintInk).u8(kind).u16(lines).bool(on).u8(purpose).u8(bits).u16(most).u8(enter)
 
-    fun scroll(node: Int, across: Boolean, width: Int, height: Int) = u8(10).i32(node).bool(across).i32(width).i32(height)
+    fun scroll(node: Int, across: Boolean, width: Int, height: Int, clipCross: Boolean = true) =
+        u8(10).i32(node).bool(across).bool(clipCross).i32(width).i32(height)
     fun scrollTo(node: Int, x: Int, y: Int, smooth: Boolean) = u8(11).i32(node).i32(x).i32(y).u8(if (smooth) 1 else 0)
     fun scrollTo(node: Int, x: Int, y: Int, way: Int) = u8(11).i32(node).i32(x).i32(y).u8(way)
     fun scrollBy(node: Int, x: Int, y: Int) = u8(18).i32(node).i32(x).i32(y)
