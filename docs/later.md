@@ -24,7 +24,7 @@ Everything that isn't built yet lives in one list here, in the order we'd take i
 - [ ] Fix pre-existing Android 8 (API 26) emulator failures: `site:` (×3), `loads:` (×2), `nets:` (×3), `browse:` (×2) ([table](#older-androids))
 - [ ] Fix pre-existing Android 11 (API 30) emulator failures: `display_size`, `audio` notification, `place_android`, and the 6 full-run flakes ([table](#older-androids))
 - [ ] Fix shared Android 8/11 failures: `fills:` and `slips: the end of a page` ([table](#older-androids))
-- [ ] Fix the 86 unused-result warnings in `tools/apk` under Kotlin 2.5 (`-Werror`; last clean on Kotlin 2.2)
+- [x] Fix the 86 unused-result warnings in `tools/apk` under Kotlin 2.5 (`-Werror`; last clean on Kotlin 2.2)
 - [ ] Verify `android-arm32` on a real 32-bit ARM phone before relying on it
 
 ### D. Language, engine and runtime
@@ -43,8 +43,8 @@ Everything that isn't built yet lives in one list here, in the order we'd take i
 
 ### E. Plugins and Android bridge
 
-- [ ] Bridge: generate typings for `.jar`/`.aar` libraries (`drip android`), and inspect live bridged objects by class and owner
-- [ ] `web`: optional `X-Requested-With` suppression via an `androidx.webkit` plugin
+- [x] Bridge: generate typings for `.jar`/`.aar` libraries (`drip android`), and inspect live bridged objects by class and owner
+- [x] `web`: optional `X-Requested-With` suppression via an `androidx.webkit` plugin
 - [x] `downloads`: `If-Range` + `Last-Modified`, `Retry-After` delays, and a foreground-service fallback for aggressive OEM battery killers
 - [x] `audio`: restarting playback from a media-button receiver after process death, artwork in `MediaMetadata`, and an optional ducking mode
 - [x] `background` and `notices`: Direct Boot (`LOCKED_BOOT_COMPLETED`) support and an OEM battery-exemption settings helper
