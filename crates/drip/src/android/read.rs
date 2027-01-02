@@ -568,7 +568,7 @@ fn notes(body: &[&str]) -> Vec<(Option<usize>, String)> {
         {
             place = number.parse().ok();
         } else if line.starts_with("android.annotation.")
-            || line.starts_with("androidx.annotation.Recently")
+            || line.starts_with("androidx.annotation.")
         {
             // `RecentlyNonNull` is `NonNull` that not every app had to know at first.
             let note = line.trim_end_matches('(').replace(".Recently", ".");

@@ -433,3 +433,68 @@ fn it_knows_which_names_need_a_class() {
         assert_eq!(makers(name), None, "{name}");
     }
 }
+
+/// Minimal stored ZIP archive for unit tests of `.aar` central-directory inspection.
+fn fake_zip(entries: &[&str]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for name in entries {
+        let offset = out.len() as u32;
+        let name_bytes = name.as_bytes();
+        out.extend(b"PK\x03\x04");
+        out.extend([20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        out.extend([0u8; 12]);
+        out.extend((name_bytes.len() as u16).to_le_bytes());
+        out.extend([0, 0]);
+        out.extend(name_bytes);
+
+        central.extend(b"PK\x01\x02");
+        central.extend([20, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        central.extend([0u8; 12]);
+        central.extend((name_bytes.len() as u16).to_le_bytes());
+        central.extend([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        central.extend(offset.to_le_bytes());
+        central.extend(name_bytes);
+    }
+    let cd_offset = out.len() as u32;
+    let cd_size = central.len() as u32;
+    out.extend(central);
+    out.extend(b"PK\x05\x06");
+    out.extend([0, 0, 0, 0]);
+    out.extend((entries.len() as u16).to_le_bytes());
+    out.extend((entries.len() as u16).to_le_bytes());
+    out.extend(cd_size.to_le_bytes());
+    out.extend(cd_offset.to_le_bytes());
+    out.extend([0, 0]);
+    out
+}
+
+#[test]
+fn aar_entries_finds_classes_and_safe_libs_only() {
+    let good = fake_zip(&[
+        "AndroidManifest.xml",
+        "libs/b.jar",
+        "classes.jar",
+        "libs/a.jar",
+        "libs/../escape.jar",
+        "libs/sub/deep.jar",
+        "res/values/values.xml",
+    ]);
+    assert_eq!(
+        aar_entries(&good, "lib.aar").unwrap(),
+        vec!["classes.jar", "libs/a.jar", "libs/b.jar"]
+    );
+
+    let empty = fake_zip(&["AndroidManifest.xml"]);
+    assert!(
+        aar_entries(&empty, "empty.aar")
+            .unwrap_err()
+            .contains("has no `classes.jar`")
+    );
+
+    assert!(
+        aar_entries(b"not a zip", "bad.aar")
+            .unwrap_err()
+            .contains("isn't a valid `.aar` archive")
+    );
+}

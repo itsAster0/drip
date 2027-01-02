@@ -54,6 +54,7 @@ let title = Os.run([page.get_title()]) else { return }
   a `timeout`. `Os.in_front(steps, over:)` is for what counts only while the app is in front, such as a receiver. It does `over` when the user leaves, and
   also when an update takes the place of the app.
 - **What a view keeps goes with it**, and so does what `Os.hear` keeps. What another event keeps stays until `drop` or until the engine ends.
+- **`Os.kept()` lists every live object the bridge currently keeps**, with its keep name, Java class name (`type`), and owner (`"app"`, `"view:<id>"`, or `"hear:<id>"`).
 - **`os.same` asks Android whether two things are the same one**, such as whether the screen is still the one from before.
 - **`on Os.reached`** hears whether any server has answered the app, and never which one.
 
@@ -64,7 +65,10 @@ let title = Os.run([page.get_title()]) else { return }
 ```sh
 drip android android.webkit.WebView android.webkit.WebSettings --to plugins
 drip android android.webkit.WebView android.webkit.WebSettings --to plugins --file webkit
+drip android --jar library.aar com.example.Client --to plugins
 ```
+
+- Pass `--jar <path>` (repeatable) to read third-party `.jar` or `.aar` libraries alongside `android.jar` (for `.aar`, `classes.jar` and any `libs/*.jar` are unpacked automatically). It also works with `--extend`.
 
 - Each class is a type, and each function of it one in Drip, with its types. So a wrong name or a wrong input is a mistake in `drip check`.
 - `loadUrl` is `load_url`. A second one with the same name says what it has more, such as `load_url_additional_http_headers`.

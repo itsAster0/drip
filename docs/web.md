@@ -51,7 +51,7 @@ Android waits for such an answer on a thread of its own, so it's a description a
   it. A page of a server waits for the event `drip`.
 - **Pages share a process, so every web view of the app has to answer when it ends.** `web` does. One that an app makes with `os` alone needs its own answer to
   `onRenderProcessGone`, or Android ends the app.
-- **`headers` go with the first question only.** Android adds the name of the app to each question as `X-Requested-With`, and only a library can turn that off.
+- **`headers` go with the first question only.** By default Android adds the app's package name as `X-Requested-With`. On Android 9+, pass `requested_with: []` to `web.page` (or `web.hide_app_name(s)` / `web.requested_with(s, origins)` in `settings:`) to suppress it or restrict it to listed origins without `androidx.webkit`. Older phones and WebViews without the boundary interface ignore it safely.
 - `web.send` between two pages reaches nobody. A page that has to hear something says first that it's ready.
 
 ## What it costs
