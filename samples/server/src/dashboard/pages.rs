@@ -1,11 +1,11 @@
 //! The pages of the dashboard and what their buttons do.
 use super::*;
 use drip_code::exports::Constant;
-use drip_engine::release::{List, Rule, is_slug, preview_slug};
+use drip_engine::release::{List, Rule, preview_slug};
 use drip_release::{BackTo, Slip, Went, when};
 use drip_server_core::{
-    Batch, ChangeEntry, ChangeKind, Channel, Command, Going, Hours, Item, MAIN, Rollout, Shares,
-    State, Waiting, is_plain, shown_span, span,
+    Batch, ChangeEntry, ChangeKind, Channel, Command, Hours, Item, MAIN, Rollout, Shares, State,
+    is_plain, shown_span, span,
 };
 
 pub(super) fn apps(
@@ -1487,7 +1487,6 @@ fn wanted(
     context: &Context<'_>,
     app: &str,
     state: &State,
-    now: u64,
     form: &Form,
 ) -> Result<Wanted, (u16, String)> {
     let what = field(form, "what")?;
@@ -1534,82 +1533,36 @@ fn wanted(
         });
     }
     let channel = field(form, "channel")?.to_string();
-    let check_channel = || -> Result<&Channel, (u16, String)> {
-        state
-            .channels
-            .get(&channel)
-            .ok_or_else(|| (422, format!("There is no channel `{channel}`")))
-    };
     let shares = || -> Result<Shares, (u16, String)> {
         Shares::read(field(form, "share")?).map_err(|why| (422, why))
     };
+    let release = || -> Result<u64, (u16, String)> {
+        field(form, "release")?
+            .parse()
+            .map_err(|_| (400, "This isn't a request that this server reads".into()))
+    };
     let item = match what {
-        "channel" => {
-            if channel == "preview" {
-                return Err((
-                    422,
-                    "The name `preview` is reserved for preview channels".into(),
-                ));
-            }
-            if !is_slug(&channel) {
-                return Err((
-                    422,
-                    format!(
-                        "`{channel}` can't be a channel. A name has 1 to 30 of a-z, 0-9 and `-`"
-                    ),
-                ));
-            }
-            if state.channels.contains_key(&channel) {
-                return Err((422, format!("There is a channel `{channel}` already")));
-            }
-            if !whole_app(
-                context,
-                state.app.as_str(),
-                drip_server_core::Action::Create,
-            ) {
-                return Err((403, "Permission denied".into()));
-            }
-            Wanted::Create { channel }
-        }
-        "new" => {
-            check_channel()?;
-            if preview_slug(&channel).is_some() {
-                return Err((
-                    422,
-                    "New releases can't go to a preview channel by default".into(),
-                ));
-            }
-            let rollout = Rollout {
+        "channel" => Wanted::Create { channel },
+        "new" => Wanted::Defaults {
+            channel,
+            rollout: Rollout {
                 shares: shares()?,
                 rule: opt_rule(form, state.new_rule.clone())?,
                 hours: opt_steps(form, state.new_hours)?,
                 at: None,
-            };
-            if !whole_app(
-                context,
-                state.app.as_str(),
-                drip_server_core::Action::Defaults,
-            ) {
-                return Err((403, "Permission denied".into()));
-            }
-            Wanted::Defaults { channel, rollout }
-        }
+            },
+        },
         "next" => {
-            let there = check_channel()?;
-            let Some(going) = &there.going else {
+            let Some(going) = state
+                .channels
+                .get(&channel)
+                .and_then(|channel| channel.going.as_ref())
+            else {
                 return Err((422, format!("`{channel}` has no plan")));
             };
             let Some((next, then)) = going.then.split_first() else {
                 return Err((422, format!("`{channel}` has no plan")));
             };
-            if !may_channel(
-                context,
-                state.app.as_str(),
-                &channel,
-                drip_server_core::Action::Share,
-            ) {
-                return Err((403, "Permission denied".into()));
-            }
             Wanted::Share {
                 channel,
                 rollout: Rollout {
@@ -1623,221 +1576,44 @@ fn wanted(
                 },
             }
         }
-        "share" => {
-            let there = check_channel()?;
-            let Some(going) = &there.going else {
-                return Err((
-                    422,
-                    format!(
-                        "`{channel}` has release {} for all phones already, so there is nothing to share out",
-                        there.at()
-                    ),
-                ));
-            };
-            let rollout = Rollout {
-                shares: shares()?,
-                rule: opt_rule(form, going.rule.clone())?,
-                hours: opt_steps(form, going.hours)?,
-                at: opt_at(form)?,
-            };
-            if !may_channel(
-                context,
-                state.app.as_str(),
-                &channel,
-                drip_server_core::Action::Share,
-            ) {
-                return Err((403, "Permission denied".into()));
-            }
-            Wanted::Share { channel, rollout }
-        }
-        "give" => {
-            let there = check_channel()?;
-            let release: u64 = field(form, "release")?
-                .parse()
-                .map_err(|_| (400, "This isn't a request that this server reads".into()))?;
-            let Some((_, slip)) = state.slips.get(&release) else {
-                return Err((422, format!("There is no release {release} here")));
-            };
-            if release <= there.at() {
-                return Err((
-                    422,
-                    format!(
-                        "`{channel}` has release {}, and they take no older one\n  Fix: `drip rollback .. --send` makes a new release with the old code",
-                        there.at()
-                    ),
-                ));
-            }
-            if state.taken_back.contains(&release) {
-                return Err((422, format!("Release {release} was taken back")));
-            }
-            if let Some(slug) = &slip.preview {
-                if preview_slug(&channel) != Some(slug.as_str()) {
-                    return Err((
-                        422,
-                        format!(
-                            "Release {release} is a preview for `preview/{slug}` and can't go to `{channel}`"
-                        ),
-                    ));
-                }
-            } else if preview_slug(&channel).is_some() {
-                return Err((
-                    422,
-                    format!(
-                        "Release {release} isn't a preview for `{channel}` and can't go into a preview channel"
-                    ),
-                ));
-            }
-            let rollout = Rollout {
+        "share" => Wanted::Share {
+            channel,
+            rollout: Rollout {
                 shares: shares()?,
                 rule: opt_rule(form, Rule::all())?,
                 hours: opt_steps(form, None)?,
                 at: opt_at(form)?,
-            };
-            if rollout.at.is_some_and(|at| at <= now) {
-                return Err((
-                    422,
-                    "That time has passed already. Leave out `--at` to begin now".into(),
-                ));
-            }
-            if rollout.at.is_some_and(|at| at > now + 90 * 86_400) {
-                return Err((422, "`--at` can be at most 90 days ahead".into()));
-            }
-            if !may_channel(
-                context,
-                state.app.as_str(),
-                &channel,
-                drip_server_core::Action::Give,
-            ) {
-                return Err((403, "Permission denied".into()));
-            }
-            Wanted::Give {
-                channel,
-                release,
-                rollout,
-            }
-        }
-        "stop" => {
-            check_channel()?;
-            let there = check_channel()?;
-            if there.going.is_none()
-                && let Some(waiting) = &there.waiting
-            {
-                if there.at() > 0 {
-                    return Err((
-                        422,
-                        format!(
-                            "Release {} is waiting to begin on {} and hasn't gone to any phone yet.\n  Fix: first take it back (`--cancel`), and if you want to stop release {} too, run `--stop` after that",
-                            waiting.release,
-                            when(waiting.at),
-                            there.at()
-                        ),
-                    ));
-                }
-                return Err((
-                    422,
-                    format!(
-                        "Release {} is waiting to begin on {} and hasn't gone to any phone yet. Use `--cancel` to take it back",
-                        waiting.release,
-                        when(waiting.at)
-                    ),
-                ));
-            }
-            if there.going.is_none() && there.had.is_empty() {
-                return Err((422, format!("`{channel}` has no release to stop")));
-            }
-            if !may_channel(
-                context,
-                state.app.as_str(),
-                &channel,
-                drip_server_core::Action::Stop,
-            ) {
-                return Err((403, "Permission denied".into()));
-            }
-            Wanted::Stop { channel }
-        }
-        "revert" => {
-            let there = check_channel()?;
-            let release: u64 = field(form, "release")?
-                .parse()
-                .map_err(|_| (400, "This isn't a request that this server reads".into()))?;
-            let back = state.can_take_back(&channel).map_err(|why| (422, why))?;
-            if back != release {
-                return Err((422, "Only the newest release can be taken back".into()));
-            }
-            if !whole_app(
-                context,
-                state.app.as_str(),
-                drip_server_core::Action::Revert,
-            ) {
-                return Err((403, "Permission denied".into()));
-            }
-            let _ = there;
-            Wanted::Revert { channel, release }
-        }
-        "cancel" => {
-            let there = check_channel()?;
-            if there.waiting.is_none() {
-                return Err((
-                    422,
-                    format!("`{channel}` has no waiting release or plan to take back"),
-                ));
-            }
-            if !may_channel(
-                context,
-                state.app.as_str(),
-                &channel,
-                drip_server_core::Action::Cancel,
-            ) {
-                return Err((403, "Permission denied".into()));
-            }
-            Wanted::Cancel { channel }
-        }
+            },
+        },
+        "give" => Wanted::Give {
+            channel,
+            release: release()?,
+            rollout: Rollout {
+                shares: shares()?,
+                rule: opt_rule(form, Rule::all())?,
+                hours: opt_steps(form, None)?,
+                at: opt_at(form)?,
+            },
+        },
+        "stop" => Wanted::Stop { channel },
+        "revert" => Wanted::Revert {
+            channel,
+            release: release()?,
+        },
+        "cancel" => Wanted::Cancel { channel },
         "preview" => {
-            check_channel()?;
-            if preview_slug(&channel).is_none() {
-                return Err((
+            let ttl_text = field(form, "ttl")?;
+            let ttl = span(ttl_text).ok_or_else(|| {
+                (
                     422,
                     format!(
-                        "`{channel}` isn't a preview channel. Use `preview/<slug>` with 1 to 30 of a-z, 0-9 and `-`"
+                        "`{ttl_text}` isn't a preview lifetime. Write a time from `1h` to `90d`, such as `14d`"
                     ),
-                ));
-            }
-            let ttl_text = field(form, "ttl")?;
-            let ttl = span(ttl_text)
-                .filter(|it| (3_600..=90 * 86_400).contains(it))
-                .ok_or_else(|| {
-                    (
-                        422,
-                        format!(
-                            "`{ttl_text}` isn't a preview lifetime. Write a time from `1h` to `90d`, such as `14d`"
-                        ),
-                    )
-                })?;
-            if !may_channel(
-                context,
-                state.app.as_str(),
-                &channel,
-                drip_server_core::Action::Preview,
-            ) {
-                return Err((403, "Permission denied".into()));
-            }
+                )
+            })?;
             Wanted::Preview { channel, ttl }
         }
-        "expire" => {
-            check_channel()?;
-            if preview_slug(&channel).is_none() {
-                return Err((422, format!("`{channel}` isn't a preview channel")));
-            }
-            if !may_channel(
-                context,
-                state.app.as_str(),
-                &channel,
-                drip_server_core::Action::Preview,
-            ) {
-                return Err((403, "Permission denied".into()));
-            }
-            Wanted::Expire { channel }
-        }
+        "expire" => Wanted::Expire { channel },
         _ => return Err((400, "This isn't a request that this server reads".into())),
     };
     Ok(item)
@@ -2035,142 +1811,12 @@ fn command(wanted: &Wanted) -> Result<Command, (u16, String)> {
     })
 }
 
-fn simulate(state: &State, wanted: &Wanted, now: u64) -> Option<Channel> {
-    match wanted {
-        Wanted::Create { .. } => Some(Channel {
-            had: state.channels.get(MAIN).map_or(vec![], |it| it.had.clone()),
-            ..Channel::default()
-        }),
-        Wanted::Give {
-            channel,
-            release,
-            rollout,
-        } => {
-            let mut channel = state.channels.get(channel)?.clone();
-            if let Some(at) = rollout.at {
-                channel.waiting = Some(Waiting {
-                    release: *release,
-                    at,
-                    shares: rollout.shares.clone(),
-                    rule: rollout.rule.clone(),
-                    hours: rollout.hours,
-                });
-            } else {
-                channel.give_public(*release, &rollout.shares, &rollout.rule, rollout.hours, now);
-            }
-            Some(channel)
-        }
-        Wanted::Share { channel, rollout } => {
-            let mut channel = state.channels.get(channel)?.clone();
-            let release = channel.going.as_ref()?.release;
-            if let Some(at) = rollout.at {
-                channel.waiting = Some(Waiting {
-                    release,
-                    at,
-                    shares: rollout.shares.clone(),
-                    rule: rollout.rule.clone(),
-                    hours: rollout.hours,
-                });
-            } else {
-                channel.give_public(release, &rollout.shares, &rollout.rule, rollout.hours, now);
-            }
-            Some(channel)
-        }
-        Wanted::Defaults { .. } => None,
-        Wanted::Stop { channel } => {
-            let mut channel = state.channels.get(channel)?.clone();
-            let stopped = match channel.going.take() {
-                Some(going) => Some(going.release),
-                None => channel.had.pop(),
-            }?;
-            if channel
-                .waiting
-                .as_ref()
-                .is_some_and(|it| it.release <= stopped)
-            {
-                channel.waiting = None;
-            }
-            channel.behind_since = None;
-            channel.stopped.push(stopped);
-            Some(channel)
-        }
-        Wanted::Revert { channel, release } => {
-            let mut channel = state.channels.get(channel)?.clone();
-            let top = *release;
-            channel.going.take_if(|it| it.release == top);
-            channel.waiting.take_if(|it| it.release <= top);
-            channel.had.retain(|it| *it != top);
-            channel.stopped.retain(|it| *it != top);
-            channel.stopped.push(top);
-            channel.back_from = Some(top);
-            channel.behind_since = None;
-            Some(channel)
-        }
-        Wanted::Cancel { channel } => {
-            let mut channel = state.channels.get(channel)?.clone();
-            channel.waiting = None;
-            Some(channel)
-        }
-        Wanted::Preview { channel, ttl } => {
-            let mut channel = state.channels.get(channel).cloned().unwrap_or_default();
-            channel.expires_at = Some(now.saturating_add(*ttl));
-            Some(channel)
-        }
-        Wanted::Expire { .. }
-        | Wanted::Rule { .. }
-        | Wanted::SwitchSet { .. }
-        | Wanted::SwitchStop { .. }
-        | Wanted::SwitchCancel { .. } => None,
-    }
-}
-
-trait ChannelGive {
-    fn give_public(
-        &mut self,
-        release: u64,
-        shares: &Shares,
-        rule: &Rule,
-        hours: Option<Hours>,
-        now: u64,
-    );
-}
-impl ChannelGive for Channel {
-    fn give_public(
-        &mut self,
-        release: u64,
-        shares: &Shares,
-        rule: &Rule,
-        hours: Option<Hours>,
-        now: u64,
-    ) {
-        self.going = None;
-        if self
-            .waiting
-            .as_ref()
-            .is_some_and(|it| it.release <= release)
-        {
-            self.waiting = None;
-        }
-        if shares.now == 100 && rule.is_empty() {
-            self.had.push(release);
-            self.behind_since = None;
-        } else {
-            self.going = Some(Going {
-                release,
-                share: shares.now,
-                rule: rule.clone(),
-                hours,
-                since: now,
-                then: shares.then.clone(),
-            });
-            if !rule.is_empty() {
-                self.behind_since.get_or_insert(now);
-            }
-        }
-    }
-}
-
-fn preview_of(state: &State, now: u64, wanted: &Wanted) -> (String, String, Option<u8>) {
+fn preview_of(
+    state: &State,
+    after_state: &State,
+    now: u64,
+    wanted: &Wanted,
+) -> (String, String, Option<u8>) {
     match wanted {
         Wanted::Defaults { channel, rollout } => {
             let mut out = format!(
@@ -2197,10 +1843,14 @@ fn preview_of(state: &State, now: u64, wanted: &Wanted) -> (String, String, Opti
             (out, phones, None)
         }
         Wanted::Create { channel } => {
-            let after = simulate(state, wanted, now).unwrap_or_default();
+            let after = after_state
+                .channels
+                .get(channel)
+                .cloned()
+                .unwrap_or_default();
             let out = format!(
                 "`{channel}` is a new channel, and begins with what `main` has. It {}\nIt can't be taken away again, because an app build may ask for it\n",
-                words::has(state, &after)
+                words::has(after_state, &after)
             );
             (
                 out,
@@ -2280,10 +1930,10 @@ fn preview_of(state: &State, now: u64, wanted: &Wanted) -> (String, String, Opti
             )
         }
         _ => {
-            let Some(after) = simulate(state, wanted, now) else {
+            let name = wanted.channel();
+            let Some(after) = after_state.channels.get(name) else {
                 return (String::new(), String::new(), None);
             };
-            let name = wanted.channel();
             let mut out = String::new();
             if let Some(was) = state.channels.get(name) {
                 out += &format!("Now `{name}` {}\n", words::has(state, was));
@@ -2293,7 +1943,7 @@ fn preview_of(state: &State, now: u64, wanted: &Wanted) -> (String, String, Opti
                 out += &format!(
                     "  Phones that have release {release} already go back to the code before it, the next time that they look and start. What people saved stays\n  Nobody gets release {release} any more. The next release ends this, so repair the app first\n"
                 );
-                let others: Vec<String> = state
+                let others: Vec<String> = after_state
                     .still_gives(*release)
                     .iter()
                     .map(|it| format!("`{it}`"))
@@ -2401,7 +2051,7 @@ fn preview_of(state: &State, now: u64, wanted: &Wanted) -> (String, String, Opti
                     );
                 }
             }
-            let phones = phones_of(state, &after, wanted);
+            let phones = phones_of(state, after, wanted);
             let share = after.going.as_ref().map(|it| it.share);
             (out, phones, share)
         }
@@ -2545,7 +2195,7 @@ fn before_inner(
     if current != seen {
         return Err((409, "The app has changed. Look again".into()));
     }
-    let wanted = wanted(dash, &context, app, &state, now, form)?;
+    let wanted = wanted(dash, &context, app, &state, form)?;
     if let Wanted::Rule {
         channel, rule_seen, ..
     } = &wanted
@@ -2602,7 +2252,11 @@ fn before_inner(
             None,
         )
     } else {
-        preview_of(&state, now, &wanted)
+        let command = command(&wanted)?;
+        let after = context
+            .after(app, current, wanted.channel(), command)
+            .map_err(trouble_pair)?;
+        preview_of(&state, &after, now, &wanted)
     };
     let back = if is_switch { "/switches" } else { "" };
     let text = whole("Do it?", Some(here), |out| {

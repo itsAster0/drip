@@ -410,9 +410,6 @@ impl Context<'_> {
         channel: &str,
         command: Command,
     ) -> Result<(Book, Change, u64), Trouble> {
-        if !is_channel(channel) {
-            return Err(invalid());
-        }
         let action = match &command {
             Command::Create => Action::Create,
             Command::Give { .. } => Action::Give,
@@ -482,24 +479,15 @@ impl Context<'_> {
             }
             Command::Stop => Change::Stop(channel),
             Command::Revert(release) => {
-                if book
-                    .state
-                    .can_take_back(&channel)
-                    .map_err(Trouble::Refused)?
-                    != release
-                {
-                    return Err(invalid());
-                }
-                for list in book.state.ways_back_from(release) {
-                    self.keeper.part(app, Part::Paper(list.signed))?;
+                if book.state.can_take_back(&channel).ok() == Some(release) {
+                    for list in book.state.ways_back_from(release) {
+                        self.keeper.part(app, Part::Paper(list.signed))?;
+                    }
                 }
                 Change::Revert { channel, release }
             }
             Command::Cancel => Change::Cancel(channel),
-            Command::Preview(ttl) => {
-                lifetime(ttl)?;
-                Change::Preview { channel, ttl }
-            }
+            Command::Preview(ttl) => Change::Preview { channel, ttl },
             Command::Expire => Change::Expire(channel),
             Command::Advance => book
                 .state
