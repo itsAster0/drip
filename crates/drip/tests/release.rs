@@ -158,7 +158,7 @@ impl Project {
                 }
             };
             let file = if want.path.ends_with(".gz") {
-                match drip_server::pack::gunzip(&raw, want.most as usize) {
+                match drip_server_core::gunzip(&raw, want.most as usize) {
                     Ok(plain) => plain,
                     Err(_) => match download.missing(releases)? {
                         Next::Get(next) => {
@@ -4126,7 +4126,7 @@ fn release_and_sync_write_prepacked_gz_and_repair_damaged_gz() {
     let gz2 = p.read(&format!("release/server/files/{hash2}.gz"));
     assert!(gz2.len() < plain2.len());
     assert_eq!(
-        drip_server::pack::gunzip(&gz2, plain2.len()).unwrap(),
+        drip_server_core::gunzip(&gz2, plain2.len()).unwrap(),
         plain2
     );
 
@@ -4184,7 +4184,7 @@ fn release_and_sync_write_prepacked_gz_and_repair_damaged_gz() {
     assert!(out.contains("had lost 1 files"), "{out}");
     let repaired = std::fs::read(&server_gz).unwrap();
     assert_eq!(
-        drip_server::pack::gunzip(&repaired, plain2.len()).unwrap(),
+        drip_server_core::gunzip(&repaired, plain2.len()).unwrap(),
         plain2
     );
 

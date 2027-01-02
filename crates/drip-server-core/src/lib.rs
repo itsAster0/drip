@@ -93,17 +93,18 @@ mod watch;
 
 pub use context::{Action, Batch, Command, Context, Delivery, Item, Query, Receipt, View};
 pub use drip_engine::release::{Key, Name, Rule};
-pub use events::{Event, Kind, Page};
+pub use events::{ChangeEntry, ChangeKind, ChangesPage, Event, Kind, Page};
 pub use hooks::{Actor, Failed, Request, Response};
 pub use json::Json;
 pub use keeper::{Part, Trouble};
 pub use look::{Channels, Look};
-pub use pack::gunzip;
+pub use pack::{gunzip, gzip, pack};
+pub use patches::Bases;
 pub use prune::{Candidate, inspect};
 pub use prune::{PruneDone, PruneOptions, PrunePlan};
 pub use server::{Builder, Running};
 pub use state::{Channel, Going, MAIN, Rollout, Shares, State, Step, Waiting, is_app};
-pub use state::{shown_span, span};
+pub use state::{hex, read_preview_ttl, shown_span, span, unhex};
 pub use store::{Dated, Folder, Meta, Store, is_plain, try_out};
 pub use time::Hours;
 

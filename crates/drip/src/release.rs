@@ -296,15 +296,7 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, asked: &Asked) 
         // `--diff` without `--send` is local and needs no server or git fetch.
         (local_kept, None)
     } else {
-        send::begin(
-            project,
-            &manifest.app,
-            &command,
-            asked.send,
-            second,
-            use_second,
-            &keys,
-        )?
+        send::begin(project, &manifest.app, &command, asked.send, &keys)?
     };
     let about = &About {
         restore: kept.restore()?,
@@ -688,15 +680,7 @@ fn make_refresh(file: &str, manifest_path: &Path, asked: &Asked) -> Result<Strin
     let signer = SignerConfig::from_cli(asked.sign_cmd.clone(), None).map_err(one)?;
     let keys = Keys::new(project).with_signer(signer);
     let command = format!("{file} {}", manifest_path.display());
-    let (kept, mut online) = send::begin(
-        project,
-        &manifest.app,
-        &command,
-        asked.send,
-        None,
-        false,
-        &keys,
-    )?;
+    let (kept, mut online) = send::begin(project, &manifest.app, &command, asked.send, &keys)?;
     let last = kept.history.last().ok_or_else(|| {
         one("Nothing was released here yet, so there is nothing to refresh".into())
     })?;
@@ -2525,7 +2509,7 @@ fn write_air_assets(folder: &Path, release: &Release) -> Result<()> {
 /// Writes `files/<sha256>.gz` beside the plain module when `gzip` makes it smaller.
 /// If `gzip` is absent or does not shrink the module, leaves only the plain file.
 fn write_packed(folder: &Path, name: Name, plain: &[u8]) -> Result<()> {
-    if let Ok(Some(packed)) = drip_server::pack::pack(plain) {
+    if let Ok(Some(packed)) = drip_server_core::pack(plain) {
         write(&folder.join(packed_file_path(name)), &packed)?;
     }
     Ok(())

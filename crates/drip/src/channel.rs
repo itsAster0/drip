@@ -6,17 +6,20 @@ use crate::json::{good, object, text};
 use crate::paint;
 use crate::release::{Kept, Result, folder_of, now, one, say};
 use crate::rollback::ask;
-use crate::server::{Book, Server};
-use drip_engine::release::Rule;
-use drip_release::{History, Keys, SignerConfig};
+use crate::server::{Book, ChangeItem, Server, StopBad};
+use drip_engine::release::{Rule, preview_slug};
+use drip_release::{History, Keys, SignerConfig, when};
 use drip_server::words::{
     behind_warning, guarded, has_in, moment, new_ones, room, stopped, will_in,
 };
 use drip_server::{
-    Book as OldBook, Change, DEFAULT_PREVIEW_TTL, Hours, LocalZone, Shares, State, parse_moment,
-    preview_slug, read_guard, read_preview_ttl, read_remind, shown_span,
+    Change, DEFAULT_PREVIEW_TTL, Hours, LocalZone, Shares, State, parse_moment, read_guard,
 };
+use drip_server_core::read_preview_ttl;
+use std::collections::BTreeMap;
 use std::path::Path;
+
+const SHOWN: usize = 5;
 
 struct Answer {
     text: String,
@@ -44,15 +47,6 @@ pub fn command(asked: &cli::Channel) -> bool {
     say(result.map(|it| it.text))
 }
 
-pub fn counts(asked: cli::Counts) -> Result<String> {
-    let project = &folder_of(&asked.app.file);
-    let kept = Kept::read(&project.join("release"))?;
-    let (server, _) = online_old_with(project, &kept, asked.sign.sign_cmd)?.ok_or_else(|| {
-        one("No server is named\n  Fix: write `server https://..` with the address of your server into the file `release/settings`".into())
-    })?;
-    server.counts()
-}
-
 fn connected(file: &str, sign_cmd: Option<String>) -> Result<(Server, Book, Kept)> {
     let project = &folder_of(file);
     let kept = Kept::read(&project.join("release"))?;
@@ -62,11 +56,11 @@ fn connected(file: &str, sign_cmd: Option<String>) -> Result<(Server, Book, Kept
 }
 
 fn channel(asked: &cli::Channel) -> Result<Answer> {
-    if asked.remind.is_some() || asked.stop_bad.is_some() || asked.revert_bad.is_some() {
-        return old_flags(asked);
-    }
     let (server, book, kept) = connected(&asked.app.file, asked.sign.sign_cmd.clone())?;
     let state = &book.state;
+    if asked.stop_bad.is_some() || asked.revert_bad.is_some() {
+        return stop_bad_flags(asked, &server, state);
+    }
     let (zone, zone_note) = LocalZone::system_or_utc();
     let Rollout {
         share,
@@ -86,8 +80,10 @@ fn channel(asked: &cli::Channel) -> Result<Answer> {
     }
     let now_s = now();
     let Some(name) = &asked.channel else {
-        let text = shown(&book, &kept, now_s, &zone);
-        let json = shown_json(&book, &kept);
+        let changes = server.changes(None, SHOWN)?;
+        let rules = stop_bad_rules(&server, state)?;
+        let text = shown(&book, &kept, now_s, &zone, &changes, &rules);
+        let json = shown_json(&book, &kept, &changes);
         return Ok(Answer { text, json });
     };
     let shares = |text: &Option<String>| match text {
@@ -210,8 +206,12 @@ fn channel(asked: &cli::Channel) -> Result<Answer> {
         }
     } else {
         let channel = state.see(name).map_err(one)?;
+        let rule = server.stop_bad(name)?;
         let mut out = format!("`{name}` {}\n", has_in(state, channel, Some(&zone)));
-        out += &format!("  {}\n", guarded(name, channel));
+        if let Some(rule) = &rule {
+            let with = channel_with_rule(channel, rule);
+            out += &format!("  {}\n", guarded(name, &with));
+        }
         if let Some(warn) = behind_warning(state, name, channel, now_s) {
             out += &format!("  {warn}\n");
         }
@@ -243,36 +243,77 @@ pub(crate) fn online(project: &Path, kept: &Kept) -> Result<Option<(Server, Book
     online_with(project, kept, None)
 }
 
-/// The old server's part of `drip channel`: the flags that stay there until their parts are built.
-fn old_flags(asked: &cli::Channel) -> Result<Answer> {
-    let project = &folder_of(&asked.app.file);
-    let kept = Kept::read(&project.join("release"))?;
-    let (server, book) = online_old_with(project, &kept, asked.sign.sign_cmd.clone())?
-        .ok_or_else(|| {
-            one("No server is named\n  Fix: write `server https://..` with the address of your server into the file `release/settings`".into())
-        })?;
-    let state = &book.state;
+fn channel_with_rule(channel: &drip_server::Channel, rule: &StopBad) -> drip_server::Channel {
+    let mut with = channel.clone();
+    with.guard = rule.rule;
+    with.revert_bad = rule.take_back && rule.rule.is_some();
+    with
+}
+
+fn stop_bad_rules(
+    server: &Server,
+    state: &drip_server::State,
+) -> Result<BTreeMap<String, StopBad>> {
+    let mut all = BTreeMap::new();
+    let mut missing = false;
+    for name in state
+        .channels
+        .keys()
+        .filter(|name| preview_slug(name).is_none())
+    {
+        if missing {
+            break;
+        }
+        match server.stop_bad(name)? {
+            Some(rule) => {
+                all.insert(name.clone(), rule);
+            }
+            None => missing = true,
+        }
+    }
+    Ok(all)
+}
+
+fn stop_bad_flags(
+    asked: &cli::Channel,
+    server: &Server,
+    state: &drip_server::State,
+) -> Result<Answer> {
+    let name = asked.channel.as_deref().unwrap_or("");
+    state.see(name).map_err(one)?;
+    let current = server.stop_bad(name)?.ok_or_else(|| {
+        one(format!(
+            "{} has no stopping rule for `{name}`",
+            server.address
+        ))
+    })?;
     let now_s = now();
     let (zone, _) = LocalZone::system_or_utc();
-    let change = if let Some(remind) = &asked.remind {
-        Change::Remind(read_remind(remind).map_err(one)?)
-    } else if let Some(when) = &asked.stop_bad {
-        let name = asked.channel.as_deref().unwrap_or("");
-        Change::Guard(name.to_string(), read_guard(when).map_err(one)?)
+    let mut before = state.clone();
+    if let Some(channel) = before.channels.get_mut(name) {
+        channel.guard = current.rule;
+        channel.revert_bad = current.take_back && current.rule.is_some();
+    }
+    let (change, rule_text, take_back) = if let Some(text) = &asked.stop_bad {
+        let rule = read_guard(text).map_err(one)?;
+        let text = rule.map_or_else(|| "off".into(), |guard| guard.to_string());
+        let take_back = rule.is_some() && current.take_back;
+        (Change::Guard(name.into(), rule), text, take_back)
     } else {
-        let name = asked.channel.as_deref().unwrap_or("");
-        Change::RevertBad(name.to_string(), asked.revert_bad.as_deref() == Some("on"))
+        let on = asked.revert_bad.as_deref() == Some("on");
+        let text = current
+            .rule
+            .map_or_else(|| "off".into(), |guard| guard.to_string());
+        (Change::RevertBad(name.into(), on), text, on)
     };
-    let name = asked.channel.as_deref().unwrap_or("");
-    let mut then = state.clone();
+    let mut then = before.clone();
     then.apply(&change, now_s).map_err(one)?;
-    paint::out(will_in(state, &then, name, &change, Some(&zone)).trim_end());
+    paint::out(will_in(&before, &then, name, &change, Some(&zone)).trim_end());
     if !asked.yes {
         ask("Do it?")?;
     }
-    let late = server.change_old(book.count(), &change)?;
+    let _ = server.stop_bad_set(name, current.seen, &rule_text, take_back, None)?;
     let command = match &change {
-        Change::Remind(_) => "remind",
         Change::Guard(..) => "stop-bad",
         Change::RevertBad(..) => "revert-bad",
         _ => "change",
@@ -281,10 +322,10 @@ fn old_flags(asked: &cli::Channel) -> Result<Answer> {
         ("changed", "true".into()),
         ("channel", text(name)),
         ("command", text(command)),
-        ("notice", text(&late)),
+        ("notice", text("")),
     ]);
     Ok(Answer {
-        text: format!("{late}Done\n"),
+        text: "Done\n".into(),
         json,
     })
 }
@@ -358,7 +399,7 @@ fn channel_json(state: &State, name: &str, channel: &drip_server::Channel) -> St
     ])
 }
 
-fn shown_json(book: &Book, kept: &Kept) -> String {
+fn shown_json(book: &Book, kept: &Kept, changes: &[ChangeItem]) -> String {
     let state = &book.state;
     let channels: Vec<String> = state
         .channels
@@ -384,45 +425,15 @@ fn shown_json(book: &Book, kept: &Kept) -> String {
         ),
     ]);
     let _ = kept;
+    let changes = changes.iter().map(change_json);
     good(&[
         ("channels", crate::json::list(channels.into_iter())),
         ("previews", crate::json::list(previews.into_iter())),
         ("default", default),
         ("releases", state.slips.len().to_string()),
         ("module_bytes", state.room.to_string()),
+        ("changes", crate::json::list(changes)),
     ])
-}
-
-/// The old server of a project, for the commands and flags that stay there for now.
-pub(crate) fn online_old_with(
-    project: &Path,
-    kept: &Kept,
-    sign_cmd: Option<String>,
-) -> Result<Option<(Server, OldBook)>> {
-    let builds = kept.builds.iter().map(|it| &it.app.list);
-    let mut all = builds.chain(&kept.sent);
-    let app = all.next().map(|it| it.app.clone());
-    let app = app.ok_or_else(|| {
-        one(
-            "Nothing was released here yet\n  Fix: `drip sync` gets what others have released"
-                .into(),
-        )
-    })?;
-    let Some(server) = Server::of(project, &app)? else {
-        return Ok(None);
-    };
-    let signer = SignerConfig::from_cli(sign_cmd, None).map_err(one)?;
-    let server = server
-        .with_keys(Keys::new(project).with_signer(signer))
-        .with_known_first(kept.last_key().map(|it| it.public.clone()));
-    let book = server.old_book(kept.last_key())?;
-    let book = book.ok_or_else(|| {
-        one(format!(
-            "{} doesn't know {app} yet\n  Fix: `drip release .. --send` brings it there",
-            server.address
-        ))
-    })?;
-    Ok(Some((server, book)))
 }
 
 pub(crate) fn online_with(
@@ -443,9 +454,7 @@ pub(crate) fn online_with(
         return Ok(None);
     };
     let signer = SignerConfig::from_cli(sign_cmd, None).map_err(one)?;
-    let server = server
-        .with_keys(Keys::new(project).with_signer(signer))
-        .with_known_first(kept.last_key().map(|it| it.public.clone()));
+    let server = server.with_keys(Keys::new(project).with_signer(signer));
     let book = server.book(kept.last_key())?;
     let book = book.ok_or_else(|| {
         one(format!(
@@ -482,7 +491,14 @@ pub fn find(name: &str, history: &History, state: Option<&State>) -> Result<u64>
 }
 
 /// Everything about an app.
-fn shown(book: &Book, kept: &Kept, at: u64, zone: &LocalZone) -> String {
+fn shown(
+    book: &Book,
+    kept: &Kept,
+    at: u64,
+    zone: &LocalZone,
+    changes: &[ChangeItem],
+    rules: &BTreeMap<String, StopBad>,
+) -> String {
     let state = &book.state;
     let mut out = String::new();
     for (name, channel) in &state.channels {
@@ -507,8 +523,11 @@ fn shown(book: &Book, kept: &Kept, at: u64, zone: &LocalZone) -> String {
         if let Some(warn) = behind_warning(state, name, channel, at) {
             out += &format!("    {warn}\n");
         }
-        if channel.guard.is_some() {
-            out += &format!("    {}\n", guarded(name, channel));
+        if let Some(rule) = rules.get(name) {
+            let with = channel_with_rule(channel, rule);
+            if with.guard.is_some() {
+                out += &format!("    {}\n", guarded(name, &with));
+            }
         }
         let stopped: Vec<String> = stopped(channel).iter().map(u64::to_string).collect();
         if !stopped.is_empty() {
@@ -532,15 +551,62 @@ fn shown(book: &Book, kept: &Kept, at: u64, zone: &LocalZone) -> String {
     }
     let releases = state.slips.len();
     let end = if releases == 1 { "" } else { "s" };
-    let remind = match state.remind {
-        Some(drip_server::DEFAULT_REMIND) => String::new(),
-        Some(secs) => format!("\nPhones outside a rule warn after {}", shown_span(secs)),
-        None => "\nPhones outside a rule never warn".into(),
-    };
     out += &format!(
-        "{}{remind}\n{releases} release{end}, {} of modules\n",
+        "{}\n{releases} release{end}, {} of modules\nThe last changes:\n",
         new_ones(state),
         room(state.room)
     );
+    for item in changes {
+        out += &format!(
+            "  {}: {} {}\n",
+            when(item.at),
+            item.by,
+            change_words(state, item)
+        );
+    }
     out
+}
+
+fn change_json(item: &ChangeItem) -> String {
+    object(&[
+        ("number", item.number.to_string()),
+        ("at", item.at.to_string()),
+        ("by", text(&item.by)),
+        ("reason", text(&item.reason)),
+        ("channel", crate::json::or_null(item.channel.as_deref())),
+        (
+            "release",
+            item.release
+                .map_or_else(|| "null".into(), |it| it.to_string()),
+        ),
+        ("kind", text(&item.kind)),
+    ])
+}
+
+fn change_words(state: &drip_server::State, item: &ChangeItem) -> String {
+    let named = |release: Option<u64>| match release {
+        Some(number) => drip_server::words::named(state, number),
+        None => "nothing".into(),
+    };
+    let channel = item.channel.as_deref().unwrap_or("");
+    match item.kind.as_str() {
+        "added" => "added the app".into(),
+        "released" => format!("made {}", named(item.release)),
+        "created" => format!("made the channel `{channel}`"),
+        "gave" => format!("gave {} to `{channel}`", named(item.release)),
+        "shared" => format!("let {} go to `{channel}`", named(item.release)),
+        "defaults" => format!("let new releases go to `{channel}`"),
+        "stopped" => format!("stopped {} in `{channel}`", named(item.release)),
+        "reverted" => format!(
+            "took back {} in `{channel}`, so phones that have it go back",
+            named(item.release)
+        ),
+        "cancelled" => format!("took back {} in `{channel}`", named(item.release)),
+        "began" => format!("began {} for `{channel}`", named(item.release)),
+        "stepped" => format!("let {} go to `{channel}`", named(item.release)),
+        "previewed" => format!("changed preview `{channel}`"),
+        "expired" => format!("ended preview `{channel}`"),
+        "forgot" => format!("let the way back from preview `{channel}` go"),
+        _ => format!("changed `{channel}`"),
+    }
 }

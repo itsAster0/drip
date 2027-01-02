@@ -23,7 +23,8 @@ use drip_release::{
     sign_ways_back, stays, swapped,
 };
 use drip_server::words::moment;
-use drip_server::{DEFAULT_PREVIEW_TTL, LocalZone, read_preview_ttl, shown_span};
+use drip_server::{DEFAULT_PREVIEW_TTL, LocalZone};
+use drip_server_core::{read_preview_ttl, shown_span};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -118,15 +119,7 @@ fn preview(it: cli::Preview) -> Result<Done> {
     let signer = SignerConfig::from_cli(it.sign.sign_cmd, None).map_err(one)?;
     let keys = Keys::new(project).with_signer(signer);
     let command = format!("{file} {}", manifest_path.display());
-    let (kept, online) = send::begin(
-        project,
-        &manifest.app,
-        &command,
-        !it.tries,
-        None,
-        false,
-        &keys,
-    )?;
+    let (kept, online) = send::begin(project, &manifest.app, &command, !it.tries, &keys)?;
     let online = online.ok_or_else(|| {
         one("No server is named\n  Fix: write `server https://..` with the address of your server into the file `release/settings`".into())
     })?;

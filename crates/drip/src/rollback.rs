@@ -65,15 +65,7 @@ fn go_back(
     let signer = SignerConfig::from_cli(asked.sign_cmd.clone(), None).map_err(one)?;
     let keys = Keys::new(project).with_signer(signer);
     let command = format!("{file} {}", manifest_path.display());
-    let (kept, mut online) = send::begin(
-        project,
-        &manifest.app,
-        &command,
-        asked.send,
-        None,
-        false,
-        &keys,
-    )?;
+    let (kept, mut online) = send::begin(project, &manifest.app, &command, asked.send, &keys)?;
 
     let history = &kept.history;
     let state = online.as_ref().and_then(|it| it.book.as_ref());

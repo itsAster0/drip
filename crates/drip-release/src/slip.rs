@@ -238,11 +238,6 @@ pub fn signed_by<'a>(
     }
 }
 
-/// What somebody with the key signs to read the releases of an app and to send parts of a new one, until this time.
-pub fn permission(app: &str, until: u64) -> String {
-    format!("drip permission 1\napp {app}\nuntil {until}\n")
-}
-
 /// Whether this list went to a build over the air when it was made. `past` has all lists.
 pub fn went_by_air(builds: &[Build], past: &[List], history: &History, list: &List) -> bool {
     if history.is_preview(list.number) || history.is_refresh(list.number) {

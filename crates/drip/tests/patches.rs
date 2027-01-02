@@ -1,7 +1,7 @@
 //! Compile real edits. Only the bytes of the modules go into a patch.
 
 use drip_engine::release::{File, patch, sha256};
-use drip_server::pack::gzip;
+use drip_server_core::gzip;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;

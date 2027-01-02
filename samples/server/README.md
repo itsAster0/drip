@@ -44,7 +44,10 @@ serve(&[&logins, &previews, &plans, &counts, &stop_bad, &switches])
   `bad_starts`, `bug_starts`, `crashes`, `late_crashes`, `cut`, `undone`,
   `id_sources` (`keystore`, `random`, `own`), `bugs` (each `place` and
   `starts`), `memory` (`warnings`, `stops`, `lowered`, `peaks`) and `phones`,
-  plus `phones_by_day` rows with `day`, `release` and `phones`. Damaged days
+  plus `phones_by_day` rows with `day`, `release` and `phones`, and the summaries
+  `days` (`day`, `phones`, `starts`), `months` (`month`, `phones`, `starts`) and
+  `releases` (`release`, `phones`, `recent_phones`, `share`) with an
+  `*_estimated` flag beside each phone count. Damaged days
   are listed in `damaged_days`. An id of the app's own (`id_source own`) counts
   as a phone and is written nowhere; to see those messages, use `counts_with`
   beside plain `counts`:

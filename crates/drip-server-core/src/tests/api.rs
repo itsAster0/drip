@@ -180,6 +180,36 @@ fn a_signed_release_crosses_http_and_only_one_change_at_its_revision_wins() {
     assert!(text.contains(r#""kind":"released""#));
     assert!(text.contains(r#""reason":"try \"it\"""#));
     assert!(Json::read(&page).is_some());
+    let page = run(events, br#"{"before":null,"limit":2}"#);
+    let Some(Json::Object(fields)) = Json::read(&page) else {
+        panic!()
+    };
+    assert_eq!(fields.get("next"), Some(&Json::Number(3)));
+    let Some(Json::Array(items)) = fields.get("items") else {
+        panic!()
+    };
+    assert_eq!(items.len(), 2);
+    assert!(matches!(field(&items[0], "kind"), Some(Json::Text(text)) if text == "created"));
+    assert_eq!(
+        field(&items[0], "reason"),
+        Some(&Json::Text("try \"it\"".into()))
+    );
+    assert!(matches!(field(&items[1], "kind"), Some(Json::Text(text)) if text == "released"));
+    let page = run(events, br#"{"before":3,"limit":10}"#);
+    let Some(Json::Object(fields)) = Json::read(&page) else {
+        panic!()
+    };
+    assert_eq!(fields.get("next"), Some(&Json::Null));
+    let Some(Json::Array(items)) = fields.get("items") else {
+        panic!()
+    };
+    assert_eq!(items.len(), 2);
+    assert!(matches!(field(&items[0], "number"), Some(Json::Number(2))));
+    assert!(matches!(field(&items[1], "kind"), Some(Json::Text(text)) if text == "added"));
+    assert_eq!(
+        send(events, br#"{"after":"x","before":null,"limit":2}"#).status,
+        400
+    );
     let narrow = call(
         server.address,
         "GET /v1/state/in.example/main",
@@ -193,6 +223,13 @@ fn a_signed_release_crosses_http_and_only_one_change_at_its_revision_wins() {
         403
     );
     assert_eq!(send(change, &vec![b' '; 65537]).status, 413);
+}
+
+fn field<'a>(value: &'a Json, key: &str) -> Option<&'a Json> {
+    match value {
+        Json::Object(fields) => fields.get(key),
+        _ => None,
+    }
 }
 
 fn why(reply: Reply, status: u16) -> String {

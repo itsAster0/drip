@@ -731,13 +731,12 @@ impl Channel {
         self.expires_at.is_some_and(|end| end <= now)
     }
 
-    /// How many whole days phones outside a rule have been behind, once `limit` is reached.
-    pub fn behind_days(&self, now: u64, limit: Option<u64>) -> Option<u64> {
-        let limit = limit?;
+    /// How many whole days phones outside a rule have been behind, once 30 days are reached.
+    pub fn behind_days(&self, now: u64) -> Option<u64> {
         self.going.as_ref()?;
         let since = self.behind_since?;
         let elapsed = now.saturating_sub(since);
-        (elapsed >= limit).then_some(elapsed / 86_400)
+        (elapsed >= 30 * 86_400).then_some(elapsed / 86_400)
     }
 }
 

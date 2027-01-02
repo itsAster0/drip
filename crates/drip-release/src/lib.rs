@@ -34,8 +34,8 @@ pub use prompt::{MIN_PASSPHRASE, Secret};
 pub use refresh::{Refresh, refresh};
 pub use sign::{Keys, ProtectStep, is_encrypted, verify};
 pub use slip::{
-    Air, AirBack, Known, Listed, MAX_SLIP, Refused, Slip, Took, Went, called, permission,
-    signed_by, take, unsigned, went_by_air,
+    Air, AirBack, Known, Listed, MAX_SLIP, Refused, Slip, Took, Went, called, signed_by, take,
+    unsigned, went_by_air,
 };
 
 pub use way_back::{Leads, WaysBack, said as said_ways_back, sign_ways_back, ways_back};

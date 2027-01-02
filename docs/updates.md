@@ -404,7 +404,6 @@ date so phones can tell "quiet month" from "blocked network".
   PEM on disk (`docs/release.md:457`).
 - `crates/drip-release/src/sign.rs:102-115`: `Keys::build_public()` already reads `.keys/release.der` when no private key is present.
 - `crates/drip-release/src/sign.rs:157-161`: `sign()` invokes `openssl dgst -sha256 -sign <private>` directly; no external signer hook exists.
-- `crates/drip/src/server.rs:124-150`: `as_developer()` signs `drip permission 1` with `Keys::signed()`.
 - `crates/drip-release/src/lib.rs:558-566`: `same_content()` returns `Way::Nothing` when code and saved values didn't change, so nothing can re-sign
   the same hashes with a new `made_at` (`docs/release.md:452`).
 
@@ -423,9 +422,9 @@ date so phones can tell "quiet month" from "blocked network".
   - Replaces `.keys/release.pem` when set; `.keys/release.der` is still required on disk as the pinned public key.
   - Precedence: `--sign-cmd` flag overrides `DRIP_SIGN_CMD` env var, which overrides local `.keys/release.pem`.
   - Invocation: `/bin/sh -c <cmd>` with:
-    - `stdin`: exact raw bytes to sign (the `DREL` list, `drip slip 1` text, or `drip permission 1` text).
+    - `stdin`: exact raw bytes to sign (the `DREL` list or `drip slip 1` text).
     - Environment variables:
-      - `DRIP_SIGN_KIND`: `list` | `revert` | `slip` | `permission`
+      - `DRIP_SIGN_KIND`: `list` | `revert` | `slip`
       - `DRIP_SIGN_APP`: app id
       - `DRIP_SIGN_KEY`: `first` | `second`
       - `DRIP_SIGN_SHA256`: 64-hex lowercase SHA-256 of `stdin` (so AWS/GCP KMS or PKCS#11 wrappers can sign the 32-byte digest directly, bypassing
@@ -434,9 +433,7 @@ date so phones can tell "quiet month" from "blocked network".
     - Non-zero exit or bad length -> hard error with trimmed `stderr`.
   - **Mandatory post-sign verification:** `drip-release` immediately runs `sign::verify(&pinned_public_der, payload, &sig)` (`sign.rs:164`). Wrong
     key, raw 64-byte `(r||s)` instead of DER, or corrupted bytes stop the release before anything is written or uploaded.
-  - **Batching note:** `Server::as_developer()` caches the 4-minute `Drip-Key` permission (`crates/drip/src/server.rs:134`), so a single-build
-    `drip release --send` makes 3 signer calls (`permission`, `list`, `slip`) — or 2 if `.keys/login` handles reads/uploads and `--sign-cmd` signs
-    only `list` and `slip`.
+  - **Batching note:** a login handles reads and uploads, so `--sign-cmd` signs only `list` and `slip`.
 - **`drip release --refresh`:**
   - `drip release app.drip AndroidManifest.xml --refresh [--send] [--yes] [--try] [--sign-cmd ..]`
   - Reads the latest sent list per active build group from `release/sent` (does **not** recompile scripts, just like `drip rollback`), keeps the exact

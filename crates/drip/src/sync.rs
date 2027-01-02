@@ -9,7 +9,8 @@ use crate::send::{described, differences, settle, two_made_it};
 use crate::server::Server;
 use drip_engine::release::{List, Name, file_path, packed_file_path, sha256};
 use drip_release::{Keys, Manifest, SignerConfig, Slip, Went, unsigned};
-use drip_server::{Part, State};
+use drip_server::State;
+use drip_server_core::Part;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -57,8 +58,7 @@ fn sync(
         .ok_or_else(|| {
             one("No server is named\n  Fix: write `server https://..` with the address of your server into the file `release/settings`".into())
         })?
-        .with_keys(keys)
-        .with_known_first(kept.last_key().map(|it| it.public.clone()));
+        .with_keys(keys);
     let book = server.book(kept.last_key())?.ok_or_else(|| {
         one(format!(
             "{} doesn't know {} yet\n  Fix: `drip release .. --send` brings it there",
@@ -256,7 +256,7 @@ fn module(
     match server.get(Part::File(name)) {
         Ok(bytes) => {
             whole(&release.join("server").join(file_path(name)), &bytes)?;
-            if pack_gz && let Ok(Some(packed)) = drip_server::pack::pack(&bytes) {
+            if pack_gz && let Ok(Some(packed)) = drip_server_core::pack(&bytes) {
                 whole(
                     &release.join("server").join(packed_file_path(name)),
                     &packed,

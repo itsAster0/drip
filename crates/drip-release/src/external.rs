@@ -26,7 +26,6 @@ pub enum SignKind {
     List,
     Revert,
     Slip,
-    Permission,
 }
 
 impl SignKind {
@@ -35,7 +34,6 @@ impl SignKind {
             SignKind::List => "list",
             SignKind::Revert => "revert",
             SignKind::Slip => "slip",
-            SignKind::Permission => "permission",
         }
     }
 }

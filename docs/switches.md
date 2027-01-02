@@ -118,10 +118,10 @@ Changing only the share keeps the rule and hours. A new value replaces the old o
 `--cancel` removes a waiting change. `--stop` removes the override, plan and waiting change at any hour.
 The server reserves space for the larger of each name's current and waiting entries. It publishes the complete file even when empty.
 
-The command sends a login POST to `/api/<app>/changes` with `seen <decimal log count>\n` then one change.
-Encode it as `switch <name> <action> <value> <plan>` with single spaces and no final newline. Actions are `set`, `stop`, `cancel`.
-For `set` use lowercase hex of V and of UTF-8 `Rollout::encode()` (shares, rule, hours, moment). Otherwise use two `-` fields.
-The server alone logs `begin` and `step` with two `-` fields. Changes use the same log, 409 conflict reply and recovery as channels.
+The command reads `GET /ext/switches/<app>/edit` and sends a login `POST` to the same address with `seen`,
+`name`, `action` (`set`, `stop` or `cancel`) and, for `set`, `value`, `share`, `for`, `steps` and `at`.
+The server alone logs `begin` and `step`. Changes use the same value log, 409 conflict reply and recovery as the other parts.
+Without the `switches` part, a 404 says that the server has no switches.
 
 **Unsigned data.** Any login can change any app's switches. Whoever controls the server can also bypass the log, lie to
 one client, replay old values or withhold changes indefinitely. A proxy sees addresses and timing. App behaviour can reveal a match.

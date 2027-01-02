@@ -131,6 +131,8 @@ dependencies = [
  "drip-plugin",
  "drip-release",
  "drip-server",
+ "drip-server-core",
+ "drip-server-sample",
  "drip-vm",
  "qrcode",
 ]

@@ -5,7 +5,6 @@ use drip_engine::release::{Feature, Kind, List, Look, decode_next};
 use drip_server_core::{
     Action, Actor, Builder, Core, Folder, Json, Query, Response, Running, Store,
 };
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
@@ -99,6 +98,24 @@ impl Place {
         Self::custom(name, token, actor, true)
     }
 
+    fn sample(name: &str, parts: &[drip_server_sample::Part<'_>]) -> Self {
+        let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("server-{name}"));
+        let _ = std::fs::remove_dir_all(&folder);
+        let home = folder.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let mut settings = drip_server_sample::Settings::new(&home);
+        settings.listen = "127.0.0.1:0".parse().unwrap();
+        let logins = drip_server_sample::Logins::open(&home).unwrap();
+        let login = logins.add("owner").unwrap();
+        let setup = drip_server_sample::Setup::new(settings).unwrap();
+        let running = setup.build(parts).unwrap().start("127.0.0.1:0").unwrap();
+        Place {
+            folder,
+            running,
+            login,
+        }
+    }
+
     fn custom(name: &str, token: &str, actor: Actor, preview_page: bool) -> Self {
         let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("server-{name}"));
         let _ = std::fs::remove_dir_all(&folder);
@@ -151,151 +168,6 @@ impl Place {
         let length = u32::from_le_bytes(signed[..4].try_into().unwrap()) as usize;
         Some(List::decode(&signed[4 + length..]).unwrap().number)
     }
-}
-
-struct OldPlace {
-    folder: PathBuf,
-    home: PathBuf,
-    port: u16,
-    running: RefCell<Option<drip_server::Running>>,
-    login: String,
-}
-
-impl OldPlace {
-    fn new(name: &str) -> Self {
-        let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("old-server-{name}"));
-        let _ = std::fs::remove_dir_all(&folder);
-        let home = folder.join("home");
-        drip_server::new(&home).unwrap();
-        let login = drip_server::Logins::new(&home).add("owner").unwrap();
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        OldPlace {
-            folder,
-            home,
-            port,
-            running: RefCell::new(None),
-            login,
-        }
-    }
-
-    fn address(&self) -> String {
-        format!("http://127.0.0.1:{}", self.port)
-    }
-
-    fn project(&self, name: &str) -> Project {
-        let project = Project(self.folder.join(name));
-        project.write("app.drip", &script(1));
-        project.write("AndroidManifest.xml", MANIFEST);
-        assert!(project.drip(&["keys", "app.drip", "--no-passphrase"]).0);
-        project
-    }
-
-    fn with_login(&self, name: &str) -> Project {
-        let project = self.project(name);
-        project.write(".keys/login", &self.login);
-        project
-    }
-
-    /// Seeds the old server with release 1 of `project`, starts it, and points the project at it.
-    fn start(&self, project: &Project) {
-        let mut settings = drip_server::Settings::read(&self.home).unwrap();
-        settings.listen = format!("127.0.0.1:{}", self.port).parse().unwrap();
-        let keeper = drip_server::open(&settings).unwrap();
-        seed_old_release_1(&project.0, &keeper);
-        let running =
-            drip_server::start(keeper, drip_server::Logins::new(&self.home), settings).unwrap();
-        project.write("release/settings", &format!("server {}\n", self.address()));
-        *self.running.borrow_mut() = Some(running);
-    }
-}
-
-impl Drop for OldPlace {
-    fn drop(&mut self) {
-        if let Some(running) = self.running.borrow_mut().take() {
-            running.stop();
-        }
-    }
-}
-
-fn seed_old_release_1(project: &Path, keeper: &drip_server::Keeper) {
-    let release = project.join("release");
-    let build_bytes = std::fs::read(release.join("builds/1.list")).unwrap();
-    let build_list = List::decode(&build_bytes).unwrap();
-    let native = std::fs::read(release.join("builds/1.native")).unwrap();
-    let version = String::from_utf8(std::fs::read(release.join("app/version")).unwrap()).unwrap();
-    let keys = drip_release::Keys::new(project);
-    let public = keys.first_public().unwrap();
-    let second = keys.second_public().unwrap();
-    let slip = drip_release::Slip {
-        app: APP.into(),
-        number: 1,
-        version: version.trim().to_string(),
-        at: build_list.made_at,
-        by: "Ann".into(),
-        lists: vec![drip_release::Listed {
-            list: drip_engine::release::sha256(&build_bytes),
-            went: drip_release::Went::Inside,
-        }],
-        build: Some((
-            1,
-            drip_engine::release::sha256(&build_bytes),
-            drip_engine::release::sha256(&native),
-        )),
-        ..Default::default()
-    };
-    let signed = keys
-        .signed_for(
-            drip_release::SignKind::Slip,
-            APP,
-            drip_release::SignKey::First,
-            None,
-            &public,
-            slip.encode().as_bytes(),
-        )
-        .unwrap();
-    keeper
-        .add_app(
-            APP,
-            drip_engine::release::Key { turn: 0, public },
-            second,
-            "Ann",
-        )
-        .unwrap();
-    for bytes in [&build_bytes, &native] {
-        keeper
-            .put(
-                APP,
-                drip_server::Part::Paper(drip_engine::release::sha256(bytes)),
-                bytes,
-            )
-            .unwrap();
-    }
-    let module = |name: &str| {
-        ["server/files", "app/files", "app"]
-            .into_iter()
-            .find_map(|folder| std::fs::read(release.join(folder).join(name)).ok())
-            .unwrap_or_else(|| panic!("{name} isn't in release/"))
-    };
-    for file in &build_list.files {
-        keeper
-            .put(
-                APP,
-                drip_server::Part::File(file.name),
-                &module(&file.name.to_string()),
-            )
-            .unwrap();
-    }
-    for asset in build_list.air_assets.values() {
-        keeper
-            .put(
-                APP,
-                drip_server::Part::File(asset.name),
-                &module(&asset.name.to_string()),
-            )
-            .unwrap();
-    }
-    keeper.take(APP, &signed).unwrap();
 }
 
 struct Project(PathBuf);
@@ -1074,21 +946,108 @@ fn rules_on_channel_and_release_send() {
     assert!(ok && text.contains("also takes back release 7"), "{text}");
 }
 
-#[test]
-fn counts_uses_the_app_key_or_a_login() {
-    let place = OldPlace::new("counts");
-    let ann = place.with_login("Ann");
-    ann.good("release app.drip AndroidManifest.xml --yes");
-    place.start(&ann);
-    let read = "counts app.drip";
-    assert!(ann.good(read).contains("No counts yet"));
-    std::fs::remove_file(ann.0.join(".keys/release.pem")).unwrap();
-    assert!(ann.good(read).contains("No counts yet"));
-    std::fs::remove_file(ann.0.join(".keys/login")).unwrap();
-    assert!(ann.bad(read).contains("nor a login"));
+fn post_counts(place: &Place, body: &str) -> u16 {
+    use std::io::{Read, Write};
+    let address = place.address();
+    let address = address.strip_prefix("http://").unwrap();
+    let mut stream = std::net::TcpStream::connect(address).unwrap();
+    write!(
+        stream,
+        "POST /ext/counts/{APP} HTTP/1.1\r\nHost: localhost\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        body.len(),
+        body
+    )
+    .unwrap();
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).unwrap();
+    reply.split_whitespace().nth(1).unwrap().parse().unwrap()
 }
 
-fn with_switches(place: &OldPlace) -> Project {
+#[test]
+fn counts_reads_the_sample_counts_part_and_keeps_its_words() {
+    let place = Place::sample(
+        "counts",
+        &[&drip_server_sample::logins, &drip_server_sample::counts],
+    );
+    let ann = place.with_login("Ann");
+    ann.good(SEND);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let day = &drip_release::when(now)[..10];
+    let body = format!(
+        "drip counts 1\nmsg 0000000000000001\napp {APP}\nrelease 1\nchannel main\nday {day}\nid {:032x}\nid_source random\nstarts 4\nbad 1\nbug_starts 1\ncrashes 0\ncut 1\nmem_warn 1\nmem_over 1\nmem_lower 2\nmem_peak 32 2\nbug 1 Memory 3:7 0:2\n",
+        1
+    );
+    assert_eq!(post_counts(&place, &body), 200);
+    let text = ann.good("counts app.drip");
+    assert!(text.contains("Days (UTC)"), "{text}");
+    assert!(
+        text.contains(&format!("{day}: 1 phone, 4 starts")),
+        "{text}"
+    );
+    assert!(text.contains("Months (UTC)"), "{text}");
+    assert!(
+        text.contains("Release 1\n  1 phone on the last day (100%, 1 in all)"),
+        "{text}"
+    );
+    assert!(text.contains("  4 starts"), "{text}");
+    assert!(
+        text.contains("  1 bad, 1 with bugs, 0 crashes, 0 late crashes, 1 cut, 0 undone"),
+        "{text}"
+    );
+    assert!(
+        text.contains("  1 of 4 starts over the warning, 1 stopped, 2 lowered"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Peak bands (MB) under 32 / 64 / 96 / 128 / higher — 2 / 0 / 0 / 0 / 0"),
+        "{text}"
+    );
+    assert!(text.contains("Id sources — 0 keystore, 1 random"), "{text}");
+    assert!(
+        text.contains("  1 starts — drip bug app.lines \"Memory 3:7 0:2\""),
+        "{text}"
+    );
+    assert!(text.contains("These are reporting phones"), "{text}");
+
+    let (ok, out, err) = ann.drip_split(&["counts", "app.drip", "--json"]);
+    assert!(ok, "{err}");
+    assert_eq!(err, "");
+    let value = json_object(&out);
+    assert_eq!(as_text(field(&value, "app")), APP);
+    assert_eq!(as_array(field(&value, "counts")).len(), 1);
+    assert_eq!(
+        as_number(field(&as_array(field(&value, "releases"))[0], "share")),
+        100
+    );
+    assert_eq!(
+        as_number(field(&as_array(field(&value, "days"))[0], "phones")),
+        1
+    );
+
+    std::fs::remove_file(ann.0.join(".keys/login")).unwrap();
+    assert!(
+        ann.bad("counts app.drip").contains("This needs a login of"),
+        "{:?}",
+        ann.bad("counts app.drip")
+    );
+}
+
+#[test]
+fn counts_says_plainly_when_the_server_has_no_counts_part() {
+    let place = Place::sample("no-counts", &[&drip_server_sample::logins]);
+    let ann = place.with_login("Ann");
+    ann.good(SEND);
+    let text = ann.bad("counts app.drip");
+    assert!(text.contains("takes no counts"), "{text}");
+    let (ok, out, _) = ann.drip_split(&["counts", "app.drip", "--json"]);
+    assert!(!ok);
+    assert!(out.contains(r#""good":false"#), "{out}");
+}
+
+fn with_switches(place: &Place) -> Project {
     let p = place.with_login("Ann");
     p.write(
         "plugins/switches.drip",
@@ -1114,14 +1073,16 @@ type Flags { new_list: bool = false, rows: int = 12, scale: num = 1.0, heading: 
 type Alerts { paused: bool = false }
 fn main() { if flags.new_list() { return } }
 "#);
-    p.good("release app.drip AndroidManifest.xml --yes");
-    place.start(&p);
+    p.good(SEND);
     p
 }
 
 #[test]
 fn switches_from_the_command_line() {
-    let place = OldPlace::new("switch-cli");
+    let place = Place::sample(
+        "switch-cli",
+        &[&drip_server_sample::logins, &drip_server_sample::switches],
+    );
     let ann = with_switches(&place);
     let list = ann.good("switch app.drip");
     for word in [
@@ -1198,10 +1159,23 @@ fn switches_from_the_command_line() {
 }
 
 #[test]
+fn switches_say_plainly_when_the_server_has_no_switches_part() {
+    let place = Place::sample("no-switches", &[&drip_server_sample::logins]);
+    let ann = with_switches(&place);
+    let text = ann.bad("switch app.drip");
+    assert!(text.contains("has no switches"), "{text}");
+    let (ok, out, _) = ann.drip_split(&["switch", "app.drip", "--json"]);
+    assert!(!ok && out.contains(r#""good":false"#), "{out}");
+}
+
+#[test]
 fn a_release_to_the_public_switch_file() {
     use drip_engine::release::Facts;
 
-    let place = OldPlace::new("switch-wire");
+    let place = Place::sample(
+        "switch-wire",
+        &[&drip_server_sample::logins, &drip_server_sample::switches],
+    );
     let ann = with_switches(&place);
     let get = || {
         let out = Command::new("curl")
@@ -2474,19 +2448,114 @@ fn the_server_takes_back_a_release_that_was_sent_with_a_way_back() {
 }
 
 #[test]
-fn the_flags_that_stay_on_the_old_server_work_there() {
-    let place = OldPlace::new("old-flags");
+fn remind_is_gone_from_the_command_line() {
+    let place = Place::new("no-remind");
     let ann = place.with_login("Ann");
-    ann.good("release app.drip AndroidManifest.xml --yes");
-    place.start(&ann);
-    let (ok, text) = ann.drip(&["channel", "app.drip", "--remind", "14d", "--yes"]);
-    assert!(ok && text.ends_with("Done\n"), "{text}");
-    let (ok, text) = ann.drip(&["channel", "app.drip", "main", "--stop-bad", "on", "--yes"]);
-    assert!(ok && text.ends_with("Done\n"), "{text}");
+    ann.good(SEND);
+    let text = ann.bad("channel app.drip --remind 14d --yes");
+    assert!(
+        text.contains("unexpected argument") || text.contains("Usage: drip"),
+        "{text}"
+    );
+    assert!(!text.contains("Done"), "{text}");
+}
+
+#[test]
+fn stop_bad_and_revert_bad_use_the_stopping_rule_part() {
+    let place = Place::sample(
+        "stop-bad",
+        &[
+            &drip_server_sample::logins,
+            &drip_server_sample::counts,
+            &drip_server_sample::stop_bad,
+        ],
+    );
+    let ann = place.with_login("Ann");
+    ann.good(SEND);
+    let text = ann.good("channel app.drip");
+    assert!(!text.contains("stops by itself"), "{text}");
+    let text = ann.good("channel app.drip main");
+    assert!(
+        text.contains("no release of `main` stops by itself"),
+        "{text}"
+    );
+
     let (ok, text) = ann.drip(&["channel", "app.drip", "main", "--stop-bad", "2%", "--yes"]);
     assert!(!ok && text.contains("doesn't say when to stop"), "{text}");
-    let (ok, text) = ann.drip(&["channel", "app.drip", "main", "--revert-bad", "on", "--yes"]);
-    assert!(ok && text.ends_with("Done\n"), "{text}");
+    let text = ann.bad("channel app.drip main --stop-bad on");
+    assert!(
+        text.contains(
+            "After this a release of `main` stops by itself when 2 of 100 starts are bad"
+        ) && text.contains("Nothing was done"),
+        "{text}"
+    );
+    let text = ann.good("channel app.drip main --stop-bad on --yes");
+    assert!(text.ends_with("Done\n"), "{text}");
+    assert!(
+        text.contains("Now no release of `main` stops by itself")
+            && text.contains("After this a release of `main` stops by itself when 2 of 100 starts are bad, and 2 times as many as with the release before, from 200 starts on"),
+        "{text}"
+    );
+    let shown = ann.good("channel app.drip");
+    assert!(
+        shown.contains("a release of `main` stops by itself when 2 of 100 starts are bad, and 2 times as many as with the release before, from 200 starts on"),
+        "{shown}"
+    );
+    assert!(!shown.contains("go back by themselves"), "{shown}");
+
+    let text = ann.good("channel app.drip main --revert-bad on --yes");
+    assert!(
+        text.contains("Now a release of `main` stops by itself")
+            && text.contains("After this a release of `main` stops by itself")
+            && text.contains("Phones that have it go back by themselves"),
+        "{text}"
+    );
+    let shown = ann.good("channel app.drip");
+    assert!(
+        shown.contains("Phones that have it go back by themselves"),
+        "{shown}"
+    );
+    let (ok, out, err) = ann.drip_split(&[
+        "channel",
+        "app.drip",
+        "main",
+        "--revert-bad",
+        "off",
+        "--yes",
+        "--json",
+    ]);
+    assert!(ok, "{err}");
+    let value = json_object(&out);
+    assert!(matches!(field(&value, "good"), Json::Bool(true)));
+    assert_eq!(as_text(field(&value, "channel")), "main");
+    assert_eq!(as_text(field(&value, "command")), "revert-bad");
+    assert_eq!(as_text(field(&value, "notice")), "");
+    assert!(err.contains("Now a release"), "{err}");
+
+    let text = ann.good("channel app.drip main --stop-bad off --yes");
+    assert!(text.ends_with("Done\n"), "{text}");
+    let shown = ann.good("channel app.drip");
+    assert!(!shown.contains("stops by itself"), "{shown}");
+    let detail = ann.good("channel app.drip main");
+    assert!(
+        detail.contains("no release of `main` stops by itself"),
+        "{detail}"
+    );
+}
+
+#[test]
+fn channel_without_the_stopping_rule_part_shows_no_rule_and_says_it_takes_none() {
+    let place = Place::sample("no-stop-bad", &[&drip_server_sample::logins]);
+    let ann = place.with_login("Ann");
+    ann.good(SEND);
+    let detail = ann.good("channel app.drip main");
+    assert!(!detail.contains("stops by itself"), "{detail}");
+    let list = ann.good("channel app.drip");
+    assert!(!list.contains("stops by itself"), "{list}");
+    let text = ann.bad("channel app.drip main --stop-bad on --yes");
+    assert!(text.contains("has no stopping rule"), "{text}");
+    let text = ann.bad("channel app.drip main --revert-bad on --yes");
+    assert!(text.contains("has no stopping rule"), "{text}");
 }
 
 fn json_object(text: &str) -> Json {
@@ -2538,7 +2607,15 @@ fn channel_json_has_named_fields_for_reading_and_changing() {
         "main"
     );
     assert_eq!(as_number(field(field(&value, "default"), "share")), 100);
-    assert!(err.contains("main has release 1"), "{err}");
+    let changes = as_array(field(&value, "changes"));
+    assert_eq!(changes.len(), 2);
+    assert_eq!(as_text(field(&changes[0], "kind")), "released");
+    assert_eq!(as_number(field(&changes[0], "release")), 1);
+    assert_eq!(as_text(field(&changes[0], "by")), "owner");
+    assert_eq!(as_text(field(&changes[1], "kind")), "added");
+    assert!(matches!(field(&changes[1], "channel"), Json::Null));
+    assert!(err.contains("The last changes:"), "{err}");
+    assert!(err.contains("made release 1, version 1.0"), "{err}");
 
     let (ok, out, err) = ann.drip_split(&["channel", "app.drip", "main", "--json"]);
     assert!(ok, "{err}");
