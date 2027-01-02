@@ -302,7 +302,10 @@ pub(crate) struct Edit<'a> {
     pub at: Option<&'a str>,
 }
 
-fn latest<'a>(declarations: &'a Declarations, name: &str) -> Result<&'a drip_code::exports::Export, String> {
+fn latest<'a>(
+    declarations: &'a Declarations,
+    name: &str,
+) -> Result<&'a drip_code::exports::Export, String> {
     declarations.latest(name).map_err(|mut why| {
         if let Some((_, fields)) = declarations.releases.last_key_value()
             && !fields.contains_key(name)
@@ -328,9 +331,7 @@ pub(crate) fn edit_action(
     edit: Edit<'_>,
 ) -> Result<Action, String> {
     let export = latest(declarations, name)?;
-    let value = edit
-        .value
-        .map(|raw| text_json(&export.value, raw));
+    let value = edit.value.map(|raw| text_json(&export.value, raw));
     let asked = Asked {
         seen: 0,
         name: name.into(),
@@ -346,7 +347,10 @@ pub(crate) fn edit_action(
 }
 
 /// Reads the signed declarations, or says why they can't be used.
-pub(crate) fn declarations(core: &drip_server_core::Core, app: &str) -> Result<Declarations, Problem> {
+pub(crate) fn declarations(
+    core: &drip_server_core::Core,
+    app: &str,
+) -> Result<Declarations, Problem> {
     Declarations::load(core, app).map_err(from_declarations)
 }
 

@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use drip_code::exports::{Constant, Export};
-use drip_release::when;
 use drip_engine::release::encode_next;
+use drip_release::when;
 use drip_server_core::{Hours, Rollout, Rule, Shares};
 
 use super::Declarations;
@@ -55,7 +55,6 @@ pub(crate) fn name(s: &str) -> bool {
     s.len() <= 64 && identifier(s)
 }
 
-#[cfg(test)]
 fn short(bytes: &mut &[u8]) -> Option<String> {
     let (len, body) = bytes.split_first()?;
     let (s, rest) = body.split_at_checked(usize::from(*len))?;
@@ -245,11 +244,7 @@ pub(crate) fn details(declarations: &Declarations, name: &str) -> String {
 }
 
 /// What one switch does now: its value, plan, next step and where older releases fall back.
-pub(crate) fn status(
-    switches: &Switches,
-    declarations: &Declarations,
-    name: &str,
-) -> String {
+pub(crate) fn status(switches: &Switches, declarations: &Declarations, name: &str) -> String {
     let describe = |v: &Value| {
         let mut plan = v.plan.clone();
         let at = plan
@@ -278,10 +273,7 @@ pub(crate) fn status(
         let share = plan.shares.now;
         let rest = plan.encode();
         let rest = rest.strip_prefix(&share.to_string()).unwrap_or(&rest);
-        format!(
-            "{} at {share}%{rest}{at}{next}{fallback}",
-            shown(&v.value)
-        )
+        format!("{} at {share}%{rest}{at}{next}{fallback}", shown(&v.value))
     };
     let mut out = switches
         .values

@@ -24,8 +24,8 @@ mod tests;
 pub(crate) use data::{
     Action, Switches, details, fits, kind, names, read_value, shown, status, wire,
 };
-pub(crate) use edit::{Edit, declarations, edit_action};
 pub use decl::Declarations;
+pub(crate) use edit::{Edit, declarations, edit_action};
 
 /// The slot name of the one value of an app.
 const SLOT: &str = "app";

@@ -579,7 +579,7 @@ impl Server {
     /// The newest committed changes, oldest entry in the page first as the server sends them.
     pub fn changes(&self, before: Option<u64>, limit: usize) -> Result<Vec<ChangeItem>, No> {
         let mut fields = BTreeMap::new();
-        fields.insert("before".into(), before.map_or(Null, |it| Number(it)));
+        fields.insert("before".into(), before.map_or(Null, Number));
         fields.insert("limit".into(), Number(limit as u64));
         let body = Self::json_body(Object(fields));
         let said = self.ask_v1(

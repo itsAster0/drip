@@ -103,8 +103,7 @@ impl DashGot {
     }
 }
 
-const DASH_OWN: &str =
-    "Origin: https://releases.example.com\r\nSec-Fetch-Site: same-origin\r\n";
+const DASH_OWN: &str = "Origin: https://releases.example.com\r\nSec-Fetch-Site: same-origin\r\n";
 
 fn dash_form(fields: &[(&str, &str)]) -> String {
     let safe = |text: &str| -> String {
@@ -1824,10 +1823,9 @@ fn the_dashboard_logs_in_with_the_login_and_ends_its_session() {
     let clock = now.clone();
     let store = temp.0.join("home/store");
     let core = Arc::new(
-        Core::open_with_clock(
-            Box::new(Folder::new(&store).unwrap()),
-            move || clock.load(Ordering::SeqCst),
-        )
+        Core::open_with_clock(Box::new(Folder::new(&store).unwrap()), move || {
+            clock.load(Ordering::SeqCst)
+        })
         .unwrap(),
     );
     let mut settings = Settings::read(&home).unwrap();
@@ -1846,13 +1844,19 @@ fn the_dashboard_logs_in_with_the_login_and_ends_its_session() {
         (303, Some("/ext/dashboard"))
     );
     // No cookie means the login page, with no app data.
-    for path in ["/ext/dashboard", "/ext/dashboard/in.example", "/ext/dashboard/x"] {
+    for path in [
+        "/ext/dashboard",
+        "/ext/dashboard/in.example",
+        "/ext/dashboard/x",
+    ] {
         let got = dash_web(address, &format!("GET {path}"), "", "");
         assert!(is_login_page(&got), "{path}: {}", got.body);
         got.lacks("There is");
         assert_eq!(
             got.header("Content-Security-Policy"),
-            Some("default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+            Some(
+                "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+            )
         );
         assert_eq!(got.header("Cache-Control"), Some("no-store"));
         assert_eq!(got.header("X-Frame-Options"), Some("DENY"));
@@ -1883,7 +1887,10 @@ fn the_dashboard_logs_in_with_the_login_and_ends_its_session() {
             DASH_OWN,
             &dash_form(&[("to", ""), ("login", &login)]),
         );
-        assert_eq!((got.status, got.head.as_str(), got.body.as_str()), (wrong.status, wrong.head.as_str(), wrong.body.as_str()));
+        assert_eq!(
+            (got.status, got.head.as_str(), got.body.as_str()),
+            (wrong.status, wrong.head.as_str(), wrong.body.as_str())
+        );
     }
     // A right login gets the session cookie.
     let got = dash_web(
@@ -1892,10 +1899,16 @@ fn the_dashboard_logs_in_with_the_login_and_ends_its_session() {
         DASH_OWN,
         &dash_form(&[("to", ""), ("login", &format!("{login}\n"))]),
     );
-    assert_eq!((got.status, got.header("Location")), (303, Some("/ext/dashboard")));
+    assert_eq!(
+        (got.status, got.header("Location")),
+        (303, Some("/ext/dashboard"))
+    );
     let set = got.header("Set-Cookie").unwrap();
     let (first, rest) = set.split_once("; ").unwrap();
-    assert_eq!(rest, "Path=/; HttpOnly; SameSite=Strict; Max-Age=604800; Secure");
+    assert_eq!(
+        rest,
+        "Path=/; HttpOnly; SameSite=Strict; Max-Age=604800; Secure"
+    );
     let value = first.strip_prefix("__Host-drip=").unwrap();
     assert_eq!(value.len(), 64);
     assert_ne!(value, secret);
@@ -1940,7 +1953,12 @@ fn the_dashboard_logs_in_with_the_login_and_ends_its_session() {
     );
     assert_eq!(out.status, 303);
     assert!(out.header("Set-Cookie").unwrap().contains("Max-Age=0"));
-    assert!(is_login_page(&dash_web(address, "GET /ext/dashboard", &cookie, "")));
+    assert!(is_login_page(&dash_web(
+        address,
+        "GET /ext/dashboard",
+        &cookie,
+        ""
+    )));
     // A session ends when the login is removed or changed.
     let inside = |offset: u64| {
         let text = crate::logins::make_login(&home, &format!("user{offset}"), &[]).unwrap();
@@ -1954,7 +1972,12 @@ fn the_dashboard_logs_in_with_the_login_and_ends_its_session() {
     };
     let (token2, cookie2) = inside(1);
     crate::Logins::open(&home).unwrap().remove("user1").unwrap();
-    assert!(is_login_page(&dash_web(address, "GET /ext/dashboard", &cookie2, "")));
+    assert!(is_login_page(&dash_web(
+        address,
+        "GET /ext/dashboard",
+        &cookie2,
+        ""
+    )));
     let _ = token2;
     // A login page without HTTPS is refused, and its cookie is Secure no matter what a header says.
     let plain = dash_web(
@@ -1975,7 +1998,10 @@ fn the_dashboard_logs_in_with_the_login_and_ends_its_session() {
     // The stylesheet is public, has no script or outside files, and no form can be huge.
     let style = dash_web(address, "GET /ext/dashboard/style", "", "");
     assert_eq!(style.status, 200);
-    assert_eq!(style.header("Content-Type"), Some("text/css; charset=utf-8"));
+    assert_eq!(
+        style.header("Content-Type"),
+        Some("text/css; charset=utf-8")
+    );
     assert!(!style.body.contains("url(") && !style.body.contains("@import"));
     let fresh = dash_web(
         address,
@@ -2035,13 +2061,7 @@ impl DashServer {
         let setup = Setup::with_core(settings, core.clone()).unwrap();
         let running = setup
             .build(&[
-                &logins,
-                &previews,
-                &plans,
-                &counts,
-                &stop_bad,
-                &switches,
-                &dashboard,
+                &logins, &previews, &plans, &counts, &stop_bad, &switches, &dashboard,
             ])
             .unwrap()
             .start("127.0.0.1:0")
@@ -2153,7 +2173,12 @@ impl DashServer {
     }
 
     fn get(&self, path: &str, cookie: &str) -> DashGot {
-        dash_web(self.address, &format!("GET /ext/dashboard{path}"), cookie, "")
+        dash_web(
+            self.address,
+            &format!("GET /ext/dashboard{path}"),
+            cookie,
+            "",
+        )
     }
 
     fn post(&self, path: &str, cookie: &str, fields: &[(&str, &str)]) -> DashGot {
@@ -2212,7 +2237,11 @@ fn the_dashboard_pages_show_channels_releases_and_previews_and_their_buttons_cha
     page.has("<h1>in.example</h1>");
     page.has("It has release 1, version 1.0 for all phones");
     // Create a new channel.
-    let ask = real.ask(&cookie, &page, &[("what", "channel"), ("channel", " beta ")]);
+    let ask = real.ask(
+        &cookie,
+        &page,
+        &[("what", "channel"), ("channel", " beta ")],
+    );
     assert_eq!(ask.status, 200, "{}", ask.body);
     ask.has("<code>beta</code> is a new channel");
     ask.has("No phone gets anything else");
@@ -2309,7 +2338,9 @@ fn the_dashboard_pages_show_channels_releases_and_previews_and_their_buttons_cha
     );
     done.has("let release 2, version 1.1 go to all phones of <code>main</code>");
     let (_, _, state) = match test_owner(&real.core).state(Query::App(app)).unwrap() {
-        drip_server_core::View::App { seen, now, state, .. } => (seen, now, *state),
+        drip_server_core::View::App {
+            seen, now, state, ..
+        } => (seen, now, *state),
         _ => unreachable!(),
     };
     assert_eq!(state.channels["main"].at(), 2);
@@ -2329,7 +2360,10 @@ fn the_dashboard_pages_show_channels_releases_and_previews_and_their_buttons_cha
     assert!(previews.contains("Ends "), "{previews}");
     assert!(previews.contains("End now"), "{previews}");
     assert!(previews.contains("Give it more time"), "{previews}");
-    assert!(previews.contains("/ext/preview/in.example/login-fix"), "{previews}");
+    assert!(
+        previews.contains("/ext/preview/in.example/login-fix"),
+        "{previews}"
+    );
     let ask = real.ask(
         &cookie,
         &page,
@@ -2381,11 +2415,7 @@ fn the_dashboard_pages_show_channels_releases_and_previews_and_their_buttons_cha
             "higher than the one before",
         ),
         (
-            vec![
-                ("what", "share"),
-                ("channel", "beta"),
-                ("share", "<b>"),
-            ],
+            vec![("what", "share"), ("channel", "beta"), ("share", "<b>")],
             422,
             "<code>&lt;b&gt;</code> isn&#39;t a share",
         ),
@@ -2423,16 +2453,8 @@ fn the_dashboard_pages_show_channels_releases_and_previews_and_their_buttons_cha
     }
     assert_eq!(test_seen(&real.core, app), before);
     // Only the token holder can act; foreign pages and bad tokens can't.
-    let ask = real.ask(
-        &cookie,
-        &page,
-        &[("what", "stop"), ("channel", "main")],
-    );
-    let (token, seen, change) = (
-        page.field("token"),
-        page.field("seen"),
-        ask.field("change"),
-    );
+    let ask = real.ask(&cookie, &page, &[("what", "stop"), ("channel", "main")]);
+    let (token, seen, change) = (page.field("token"), page.field("seen"), ask.field("change"));
     assert_eq!(
         real.post(
             "/in.example/do",
@@ -2455,7 +2477,11 @@ fn the_dashboard_pages_show_channels_releases_and_previews_and_their_buttons_cha
             &cookie,
             &[("token", &token), ("seen", &seen), ("change", bad)],
         );
-        assert!(got.status == 400 || got.status == 422, "{bad}: {}", got.status);
+        assert!(
+            got.status == 400 || got.status == 422,
+            "{bad}: {}",
+            got.status
+        );
     }
     // Every page keeps the same safety headers and escapes text.
     for got in [
@@ -2467,7 +2493,9 @@ fn the_dashboard_pages_show_channels_releases_and_previews_and_their_buttons_cha
         assert!(matches!(got.status, 200 | 404));
         assert_eq!(
             got.header("Content-Security-Policy"),
-            Some("default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+            Some(
+                "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+            )
         );
         assert_eq!(got.header("Cache-Control"), Some("no-store"));
         assert_eq!(got.header("X-Frame-Options"), Some("DENY"));
@@ -2477,7 +2505,6 @@ fn the_dashboard_pages_show_channels_releases_and_previews_and_their_buttons_cha
         }
     }
 }
-
 
 #[test]
 fn the_dashboard_shows_changes_newest_first_fifty_at_a_time_and_counts_a_double_yes_once() {
@@ -2551,7 +2578,6 @@ fn the_dashboard_shows_changes_newest_first_fifty_at_a_time_and_counts_a_double_
     let stale = other.ask(&ben_cookie, &ben_page, &stop);
     assert_eq!(stale.status, 409, "{}", stale.body);
 }
-
 
 #[test]
 fn the_dashboard_shows_counts_and_the_stopping_rule_and_their_buttons_keep_their_rights() {
@@ -2634,12 +2660,8 @@ fn the_dashboard_shows_counts_and_the_stopping_rule_and_their_buttons_keep_their
     assert_eq!(stale.status, 409, "{}", stale.body);
     stale.has("The stopping rule has changed. Look again");
     // A login without Stop or Revert can read the rule and sees no buttons for what it may not do.
-    let ops = crate::logins::make_login(
-        &real.home,
-        "ops",
-        &["--app", app, "--may", "state"],
-    )
-    .unwrap();
+    let ops =
+        crate::logins::make_login(&real.home, "ops", &["--app", app, "--may", "state"]).unwrap();
     let ops_cookie = dash_web(
         real.address,
         "POST /ext/dashboard/login",
@@ -2720,7 +2742,6 @@ fn without_the_counts_or_stop_bad_parts_their_pages_and_links_are_gone() {
         assert_eq!(got.status, 404, "{}: {}", path, got.body);
     }
 }
-
 
 #[test]
 fn the_dashboard_shows_switches_confirms_edits_and_hides_buttons_without_rights() {
@@ -2803,12 +2824,8 @@ fn the_dashboard_shows_switches_confirms_edits_and_hides_buttons_without_rights(
     assert_eq!(stale.status, 409, "{}", stale.body);
     stale.has("The switches have changed. Look again");
     // A login with State but not Share reads values and sees no change buttons.
-    let ops = crate::logins::make_login(
-        &real.home,
-        "ops",
-        &["--app", app, "--may", "state"],
-    )
-    .unwrap();
+    let ops =
+        crate::logins::make_login(&real.home, "ops", &["--app", app, "--may", "state"]).unwrap();
     let ops_cookie = dash_web(
         real.address,
         "POST /ext/dashboard/login",
@@ -2947,8 +2964,7 @@ fn the_readme_own_page_example_compiles_and_answers() {
     settings.listen = "127.0.0.1:0".parse().unwrap();
     let setup = Setup::with_core(settings, core).unwrap();
 
-    let runs: Arc<Mutex<BTreeMap<(String, String), u64>>> =
-    Arc::new(Mutex::new(BTreeMap::new()));
+    let runs: Arc<Mutex<BTreeMap<(String, String), u64>>> = Arc::new(Mutex::new(BTreeMap::new()));
     let seen = runs.clone();
     let counts = counts_with(move |message| {
         let mut runs = seen.lock().unwrap_or_else(|it| it.into_inner());
@@ -2960,17 +2976,33 @@ fn the_readme_own_page_example_compiles_and_answers() {
         let runs = runs.clone();
         Ok(builder.route("/ext/runs", move |request, caller| {
             let Some(caller) = caller else {
-                return Ok(Response::new(401, "text/plain; charset=utf-8", "This needs a login\n"));
+                return Ok(Response::new(
+                    401,
+                    "text/plain; charset=utf-8",
+                    "This needs a login\n",
+                ));
             };
             let path: Vec<&str> = request.path.iter().map(String::as_str).collect();
             let ["ext", "runs", app] = path.as_slice() else {
-                return Ok(Response::new(404, "text/plain; charset=utf-8", "Not found\n"));
+                return Ok(Response::new(
+                    404,
+                    "text/plain; charset=utf-8",
+                    "Not found\n",
+                ));
             };
             if !is_app(app) {
-                return Ok(Response::new(404, "text/plain; charset=utf-8", "Not found\n"));
+                return Ok(Response::new(
+                    404,
+                    "text/plain; charset=utf-8",
+                    "Not found\n",
+                ));
             }
             if !caller.may_app(app, drip_server_core::Action::State) {
-                return Ok(Response::new(403, "text/plain; charset=utf-8", "Permission denied\n"));
+                return Ok(Response::new(
+                    403,
+                    "text/plain; charset=utf-8",
+                    "Permission denied\n",
+                ));
             }
             let runs = runs.lock().unwrap_or_else(|it| it.into_inner());
             let mut body = String::new();
@@ -2982,22 +3014,13 @@ fn the_readme_own_page_example_compiles_and_answers() {
     };
     let running = setup
         .build(&[
-            &logins,
-            &previews,
-            &plans,
-            &counts,
-            &stop_bad,
-            &switches,
-            &dashboard,
-            &page,
+            &logins, &previews, &plans, &counts, &stop_bad, &switches, &dashboard, &page,
         ])
         .unwrap()
         .start("127.0.0.1:0")
         .unwrap();
     let address = running.address;
-    assert!(
-        api(address, "GET", "/ext/runs/in.example", "", "", "").starts_with("HTTP/1.1 401 ")
-    );
+    assert!(api(address, "GET", "/ext/runs/in.example", "", "", "").starts_with("HTTP/1.1 401 "));
     let body = counts_body(app, "2027-01-15", 1, "shop-42", "own");
     let answer = api(
         address,

@@ -103,7 +103,10 @@ pub(crate) fn save_rule(
     let values = own
         .values(app, channel)
         .map_err(|why| std::io::Error::new(std::io::ErrorKind::InvalidInput, why))?;
-    let setting = Setting { rule: guard, take_back };
+    let setting = Setting {
+        rule: guard,
+        take_back,
+    };
     values.change(seen, who, reason, &setting.text())
 }
 

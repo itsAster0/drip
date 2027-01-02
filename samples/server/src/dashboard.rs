@@ -43,9 +43,9 @@ macro_rules! put {
 }
 
 mod pages;
-mod words;
 #[cfg(test)]
 mod tests;
+mod words;
 
 /// HTML. What isn't written here in the code is text.
 pub(crate) struct Page(String);
@@ -148,7 +148,11 @@ struct TrySlot(Arc<Tries>);
 
 impl Drop for TrySlot {
     fn drop(&mut self) {
-        let mut used = self.0.used.lock().unwrap_or_else(|error| error.into_inner());
+        let mut used = self
+            .0
+            .used
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         *used = used.saturating_sub(1);
         self.0.free.notify_one();
     }
@@ -183,12 +187,7 @@ pub(crate) struct Dashboard {
 impl Dashboard {
     /// The HTTP response for one dashboard request.
     pub(crate) fn handle(&self, request: &Request) -> Response {
-        let path: Vec<&str> = request
-            .path
-            .iter()
-            .skip(2)
-            .map(String::as_str)
-            .collect();
+        let path: Vec<&str> = request.path.iter().skip(2).map(String::as_str).collect();
         let gets = request.method == "GET";
         if path == ["style"] && gets {
             let mut response = Response::new(200, "text/css; charset=utf-8", STYLE);
@@ -201,14 +200,24 @@ impl Dashboard {
             .header("Sec-Fetch-Site")
             .is_some_and(|site| site != "same-origin");
         if !gets && (request.method != "POST" || foreign) {
-            return self.error_page(None, None, 403, "This didn't come from a page of this server");
+            return self.error_page(
+                None,
+                None,
+                403,
+                "This didn't come from a page of this server",
+            );
         }
         if path == ["login"] && !gets {
             if request.body.len() > MAX_FORM {
                 return self.error_page(None, None, 413, "It's too large");
             }
             let Some(form) = fields(&request.body) else {
-                return self.error_page(None, None, 400, "This isn't a request that this server reads");
+                return self.error_page(
+                    None,
+                    None,
+                    400,
+                    "This isn't a request that this server reads",
+                );
             };
             return self.log_in(request, &form);
         }
@@ -264,11 +273,19 @@ impl Dashboard {
                 [app, "do"] => return self.change(&here, &actor, app, &form),
                 [app, "rule"] => return self.rule_change(&here, &actor, app, &form),
                 _ => {
-                    return self.error_page(Some(&here), app_of(&path), 404, "There is nothing here")
+                    return self.error_page(
+                        Some(&here),
+                        app_of(&path),
+                        404,
+                        "There is nothing here",
+                    );
                 }
             }
         }
-        let up_to = |text: &str| text.parse::<u64>().map_err(|_| Trouble::Missing("There is nothing here".into()));
+        let up_to = |text: &str| {
+            text.parse::<u64>()
+                .map_err(|_| Trouble::Missing("There is nothing here".into()))
+        };
         let result = self.page(&here, &actor, &path, up_to);
         match result {
             Ok(body) => page(200, body),
@@ -291,7 +308,7 @@ impl Dashboard {
         let channels: Vec<&str> = actor.channels.iter().map(String::as_str).collect();
         let context = core
             .context(&actor.name, &apps, &channels, &actor.actions)
-            .map_err(|why| trouble_pair(why))?;
+            .map_err(trouble_pair)?;
         match path {
             [] => pages::apps(self, here, &context),
             [app] => pages::app(self, here, &context, app),
@@ -327,7 +344,9 @@ impl Dashboard {
                 if !self.has_switches {
                     return Err((404, "There is nothing here".into()));
                 }
-                let skip = skip.parse().map_err(|_| (404, "There is nothing here".into()))?;
+                let skip = skip
+                    .parse()
+                    .map_err(|_| (404, "There is nothing here".into()))?;
                 pages::switches(self, here, &context, app, skip)
             }
             _ => Err((404, "There is nothing here".into())),
@@ -342,9 +361,7 @@ impl Dashboard {
             return Ok(None);
         };
         Ok(Some(Here {
-            name: self
-                .session_name(&secret)?
-                .unwrap_or_default(),
+            name: self.session_name(&secret)?.unwrap_or_default(),
             secret,
         }))
     }
@@ -414,7 +431,12 @@ impl Dashboard {
 
     fn log_in(&self, request: &Request, form: &Form) -> Response {
         let Some(login) = form.get("login") else {
-            return self.error_page(None, None, 400, "This isn't a request that this server reads");
+            return self.error_page(
+                None,
+                None,
+                400,
+                "This isn't a request that this server reads",
+            );
         };
         let app = form.get("to").filter(|it| is_app(it));
         let app = app.map_or("", String::as_str);
@@ -470,7 +492,12 @@ impl Dashboard {
     ) -> Response {
         let mut message = String::new();
         let _ = write!(&mut message, "{why}");
-        self.error_page(here, app, 500, &format!("The server can't read its files: {}", message))
+        self.error_page(
+            here,
+            app,
+            500,
+            &format!("The server can't read its files: {}", message),
+        )
     }
 
     pub(crate) fn error_page(
@@ -540,7 +567,10 @@ fn trouble_pair(why: Trouble) -> (u16, String) {
             503,
             "The server can't reach its bucket, so nothing can be changed now".into(),
         ),
-        Trouble::Disk(error) => (500, format!("The server can't read its files: {}", error.kind())),
+        Trouble::Disk(error) => (
+            500,
+            format!("The server can't read its files: {}", error.kind()),
+        ),
     }
 }
 
@@ -551,19 +581,19 @@ pub(crate) fn io_trouble(why: io::Error) -> Trouble {
 pub(crate) fn cookie_value(request: &Request) -> Option<String> {
     let header = request.header("Cookie")?;
     for part in header.split(';').map(str::trim) {
-        if let Some(value) = part.strip_prefix(COOKIE).and_then(|it| it.strip_prefix('=')) {
-            if !value.is_empty() {
-                return Some(value.to_string());
-            }
+        if let Some(value) = part
+            .strip_prefix(COOKIE)
+            .and_then(|it| it.strip_prefix('='))
+            && !value.is_empty()
+        {
+            return Some(value.to_string());
         }
     }
     None
 }
 
 fn cookie_for(secret: &str, lasts: u64) -> String {
-    format!(
-        "{COOKIE}={secret}; Path=/; HttpOnly; SameSite=Strict; Max-Age={lasts}; Secure"
-    )
+    format!("{COOKIE}={secret}; Path=/; HttpOnly; SameSite=Strict; Max-Age={lasts}; Secure")
 }
 
 fn session_path(secret: &str) -> String {
@@ -583,11 +613,21 @@ fn read_session(bytes: &[u8]) -> Option<(String, Name, u64)> {
 }
 
 pub(crate) fn secure(response: &mut Response) {
-    response.headers.push(("Content-Security-Policy".into(), CSP.into()));
-    response.headers.push(("X-Frame-Options".into(), "DENY".into()));
-    response.headers.push(("Referrer-Policy".into(), "same-origin".into()));
-    response.headers.push(("Cross-Origin-Opener-Policy".into(), "same-origin".into()));
-    response.headers.push(("Cross-Origin-Resource-Policy".into(), "same-origin".into()));
+    response
+        .headers
+        .push(("Content-Security-Policy".into(), CSP.into()));
+    response
+        .headers
+        .push(("X-Frame-Options".into(), "DENY".into()));
+    response
+        .headers
+        .push(("Referrer-Policy".into(), "same-origin".into()));
+    response
+        .headers
+        .push(("Cross-Origin-Opener-Policy".into(), "same-origin".into()));
+    response
+        .headers
+        .push(("Cross-Origin-Resource-Policy".into(), "same-origin".into()));
 }
 
 pub(crate) fn page(status: u16, body: String) -> Response {
@@ -677,11 +717,15 @@ pub fn dashboard(builder: Builder, setup: &Setup) -> Result<Builder, String> {
             if request.method == "GET" {
                 Ok(go("/ext/dashboard", None))
             } else {
-                Ok(at_root.error_page(None, None, 403, "This didn't come from a page of this server"))
+                Ok(at_root.error_page(
+                    None,
+                    None,
+                    403,
+                    "This didn't come from a page of this server",
+                ))
             }
         })
         .route("/ext/dashboard", move |request, _| {
             Ok(inner.handle(&request))
         }))
 }
-

@@ -77,10 +77,7 @@ pub(crate) struct PhoneRow {
 
 impl Report {
     /// The rows and phone counts this login may see, for a page.
-    pub(crate) fn view(
-        &self,
-        allowed: impl Fn(&str) -> bool,
-    ) -> (Vec<CountRow>, Vec<PhoneRow>) {
+    pub(crate) fn view(&self, allowed: impl Fn(&str) -> bool) -> (Vec<CountRow>, Vec<PhoneRow>) {
         let mut rows = vec![];
         let mut day_people: BTreeMap<(String, u64), Sketch> = BTreeMap::new();
         for ((date, release, channel), entry) in &self.entries {

@@ -56,7 +56,12 @@ pub(crate) fn new_ones(state: &State) -> String {
     )
 }
 
-pub(crate) fn audience(share: u8, rule: &Rule, channel: Option<&str>, about_of_100: bool) -> String {
+pub(crate) fn audience(
+    share: u8,
+    rule: &Rule,
+    channel: Option<&str>,
+    about_of_100: bool,
+) -> String {
     let of = channel
         .map(|name| format!(" of `{name}`"))
         .unwrap_or_default();
@@ -78,11 +83,7 @@ pub(crate) fn has(state: &State, channel: &Channel) -> String {
     has_in(state, channel, None)
 }
 
-pub(crate) fn has_in(
-    state: &State,
-    channel: &Channel,
-    _zone: Option<&()>,
-) -> String {
+pub(crate) fn has_in(state: &State, channel: &Channel, _zone: Option<&()>) -> String {
     let mut out = match channel.at() {
         0 => "has nothing for all phones".to_string(),
         at => format!("has {} for all phones", named(state, at)),
@@ -128,7 +129,12 @@ pub(crate) fn has_in(
     out
 }
 
-pub(crate) fn behind_warning(state: &State, name: &str, channel: &Channel, now: u64) -> Option<String> {
+pub(crate) fn behind_warning(
+    state: &State,
+    name: &str,
+    channel: &Channel,
+    now: u64,
+) -> Option<String> {
     let days = channel.behind_days(now, Some(REMIND))?;
     let end = if days == 1 { "" } else { "s" };
     let on = match channel.at() {
