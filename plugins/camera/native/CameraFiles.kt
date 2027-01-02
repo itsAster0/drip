@@ -18,10 +18,15 @@ internal class CameraProblem(val why: Error) : Exception()
 
 
 /**
- * Bounded private cache for photos taken by `Camera.photo`, matching `pick_android`'s rules:
- * first use in a process clears leftovers, and completed photos are evicted oldest first.
+ * Bounded private cache for media made by the camera plugin, matching `pick_android`'s rules:
+ * first use in a process clears leftovers, and completed files are evicted oldest first.
  */
-internal class PhotoShelf {
+internal open class CameraShelf(
+    private val rootName: String,
+    private val keptName: String,
+    private val extension: String,
+    private val reserveForInput: Boolean,
+) {
     private val kept = ArrayDeque<Pair<File, Long>>()
     private val inFlight = HashMap<File, Long>()
     private var used = 0L
@@ -32,16 +37,20 @@ internal class PhotoShelf {
 
     @Synchronized
     fun begin(cache: File, bytes: Long, reserve: Long, parallel: Long): File {
-        val root = File(cache, "camera")
+        val root = File(cache, rootName)
         if (!started) {
             if (!root.deleteRecursively()) throw CameraProblem(Error.Full)
             started = true
         }
         val dir = File(root, "pending")
         dir.mkdirs()
-        if (inFlight.size >= parallel) throw CameraProblem(Error.Failed("Another photo is still in progress"))
-        if (root.usableSpace - inFlight.values.sum() - reserve < bytes) throw CameraProblem(Error.Full)
-        val file = File(dir, "${UUID.randomUUID()}.jpg")
+        if (inFlight.size >= parallel) throw CameraProblem(Error.Failed("Another capture is still in progress"))
+        if (reserveForInput) {
+            if (root.usableSpace - inFlight.values.sum() - reserve < bytes) throw CameraProblem(Error.Full)
+        } else if (root.usableSpace - reserve < 4096L) { // fixed: leave at least one disk block for a video temp file
+            throw CameraProblem(Error.Full)
+        }
+        val file = File(dir, "${UUID.randomUUID()}.$extension")
         if (!file.createNewFile()) throw CameraProblem(Error.Full)
         inFlight[file] = bytes
         return file
@@ -50,9 +59,9 @@ internal class PhotoShelf {
     @Synchronized
     fun commit(cache: File, temp: File, bytes: Long, room: Long, source: File = temp): File {
         inFlight.remove(temp)
-        val root = File(cache, "camera")
-        val keptDir = File(root, "photos").apply { mkdirs() }
-        val dest = File(keptDir, "${UUID.randomUUID()}.jpg")
+        val root = File(cache, rootName)
+        val keptDir = File(root, keptName).apply { mkdirs() }
+        val dest = File(keptDir, "${UUID.randomUUID()}.$extension")
         try {
             val size = maxOf(bytes, 4096L) // fixed: minimum disk block charge
             if (size > room) throw CameraProblem(Error.Full)
@@ -84,6 +93,10 @@ internal class PhotoShelf {
         temp.delete()
     }
 }
+
+internal class PhotoShelf : CameraShelf("camera", "photos", "jpg", true)
+
+internal class VideoShelf : CameraShelf("camera-video", "videos", "mp4", false)
 
 /**
  * Minimal private ContentProvider that grants the system camera app access to one pending
@@ -145,6 +158,7 @@ class CameraFiles : ContentProvider() {
     internal companion object {
         private val tokens = ConcurrentHashMap<String, File>()
         internal val shelf = PhotoShelf()
+        internal val videos = VideoShelf()
 
         fun register(context: Context, file: File): Pair<String, Uri> {
             val token = UUID.randomUUID().toString()

@@ -6,6 +6,7 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.ImageFormat
 import android.graphics.Matrix
+import android.graphics.Rect
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCaptureSession
@@ -17,6 +18,7 @@ import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.hardware.display.DisplayManager
 import android.media.ImageReader
+import android.media.MediaRecorder
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -29,9 +31,13 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
 import drip.plugin.App
+import drip.plugin.Image
+import java.io.File
 import java.util.concurrent.Executor
 import kotlin.math.abs
 import kotlin.math.max
+
+private const val FULL_TURN = 360 // fixed: one full rotation in degrees
 
 /**
  * 3-slot newest-frame luminance handoff between the camera callback thread and the decode worker.
@@ -168,7 +174,19 @@ class CameraPreview(private val app: App) : CameraPreviewView {
 
     // Current props from Drip `show(...)` (main thread; lifecycle flags also read under `stateLock`).
     private var facing: Facing = Facing.Back
+    @Volatile
     private var torch = false
+    @Volatile
+    private var zoom = 1.0
+    @Volatile
+    private var exposure = 0L
+    private var recordSeen = false
+    @Volatile
+    private var videoAudio = false
+    @Volatile
+    private var videoLimits: VideoLimits? = null
+    @Volatile
+    private var onVideo: (Video?) -> Unit = {}
     @Volatile
     private var kinds: Set<Kind> = setOf(Kind.Qr)
     @Volatile
@@ -196,10 +214,16 @@ class CameraPreview(private val app: App) : CameraPreviewView {
     private var previewSurface: Surface? = null
     private var imageReader: ImageReader? = null
     private var previewSize: Size? = null
+    private var selectedCamera: SelectedCamera? = null
     private var sensorOrientation = 90 // fixed: fallback quarter turn when Android gives no orientation
     private var hasFlash = false
     private var hasContinuousAf = false
     private var activeTorch = false
+    private var activeZoom = 1f
+    private var activeExposure = 0
+    private var activeRecorder: Recording? = null
+    private var recordRequested = false
+    private var recordStartPending = false
 
     @Volatile private lateinit var options: Reading
     private var busyRetry = BusyRetry(0, 0)
@@ -246,6 +270,12 @@ class CameraPreview(private val app: App) : CameraPreviewView {
         get() = synchronized(stateLock) { cameraThread != null }
     internal val workerWakeCount: Int
         get() = frameSlot.wakeCount
+    internal val activeZoomRatio: Double
+        get() = synchronized(stateLock) { activeZoom.toDouble() }
+    internal val activeExposureSteps: Int
+        get() = synchronized(stateLock) { activeExposure }
+    internal val isRecording: Boolean
+        get() = synchronized(stateLock) { activeRecorder?.started == true }
 
     init {
         texture.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
@@ -282,11 +312,17 @@ class CameraPreview(private val app: App) : CameraPreviewView {
     override fun show(
         facing: Facing,
         torch: Boolean,
+        zoom: Double,
+        exposure: Long,
         paused: Boolean,
         kinds: List<Kind>,
         reading: Reading,
+        recording: Boolean,
+        audio: Boolean,
+        video_limits: VideoLimits,
         on_state: (State) -> Unit,
         on_code: (Code) -> Unit,
+        on_video: (Video?) -> Unit,
     ) {
         val changed = !::options.isInitialized || reading != options
         if (changed) {
@@ -298,9 +334,16 @@ class CameraPreview(private val app: App) : CameraPreviewView {
         val pauseChanged = synchronized(stateLock) { this.paused != paused }
         val newKinds = kinds.toSet()
         val kindsChanged = this.kinds != newKinds
+        val recordEdge = recordSeen != recording
 
         this.facing = facing
         this.torch = torch
+        this.zoom = zoom
+        this.exposure = exposure
+        this.videoAudio = audio
+        this.videoLimits = video_limits
+        this.onVideo = on_video
+        recordSeen = recording
         synchronized(stateLock) { this.paused = paused }
         this.kinds = newKinds
         this.onState = on_state
@@ -317,7 +360,10 @@ class CameraPreview(private val app: App) : CameraPreviewView {
             cancelBusyRetry(reset = !paused)
             reconcile()
         } else {
-            updateTorch()
+            updateControls()
+            if (recordEdge) {
+                if (recording) requestStartRecording() else requestStopRecording()
+            }
         }
     }
 
@@ -489,7 +535,7 @@ class CameraPreview(private val app: App) : CameraPreviewView {
             // finishes, its callback will close any stale device and call reconcile() if wanted.
             if (inFlightOpening) return
             if (cameraDevice != null) {
-                updateTorchLocked()
+                updateControlsLocked()
                 return
             }
         }
@@ -528,8 +574,12 @@ class CameraPreview(private val app: App) : CameraPreviewView {
             hasFlash = selected.hasFlash
             hasContinuousAf = selected.hasContinuousAf
             previewSize = selected.previewSize
+            selectedCamera = selected
             activePreviewSize = selected.previewSize
             activeAnalysisSize = selected.analysisSize
+            activeTorch = false
+            activeZoom = 1f
+            activeExposure = 0
             handler = ensureCameraHandlerLocked()
         }
         reportState(State.Starting, gen)
@@ -645,9 +695,12 @@ class CameraPreview(private val app: App) : CameraPreviewView {
         val sesToClose: CameraCaptureSession?
         val readerToClose: ImageReader?
         val surfaceToRelease: Surface?
+        val recorderToCancel: Recording?
+        val handlerToCancel: Handler?
         val isCurrent: Boolean
         val shouldReopen: Boolean
         synchronized(stateLock) {
+            handlerToCancel = cameraHandler
             if (device != null && cameraDevice === device) {
                 cameraDevice = null
                 sesToClose = session
@@ -656,14 +709,29 @@ class CameraPreview(private val app: App) : CameraPreviewView {
                 session = null
                 imageReader = null
                 previewSurface = null
+                selectedCamera = null
                 activeTorch = false
+                activeZoom = 1f
+                activeExposure = 0
+                recorderToCancel = activeRecorder
+                activeRecorder = null
+                recordRequested = false
+                recordStartPending = false
             } else {
                 sesToClose = null
                 readerToClose = null
                 surfaceToRelease = null
+                recorderToCancel = null
             }
             isCurrent = generation == gen
         }
+        recorderToCancel?.let { rec ->
+            rec.timeout?.let { handlerToCancel?.removeCallbacks(it) }
+        }
+        runCatching { recorderToCancel?.recorder?.reset() }
+        runCatching { recorderToCancel?.recorder?.release() }
+        runCatching { recorderToCancel?.surface?.release() }
+        recorderToCancel?.let { CameraFiles.videos.abort(it.file) }
         runCatching { sesToClose?.close() }
         runCatching { device?.close() }
         runCatching { readerToClose?.close() }
@@ -752,6 +820,7 @@ class CameraPreview(private val app: App) : CameraPreviewView {
                 app.main { cancelBusyRetry(reset = true) }
                 if (startRepeating(device, captureSession, pSurface, reader.surface, gen, handler)) {
                     reportState(State.Ready, gen)
+                    tryStartRecordingIfReady()
                 }
             }
 
@@ -766,18 +835,27 @@ class CameraPreview(private val app: App) : CameraPreviewView {
         }
 
         try {
-            if (Build.VERSION.SDK_INT >= 28) {
-                From28.createSession(device, listOf(pSurface, reader.surface), callback, handler)
-            } else {
-                @Suppress("DEPRECATION")
-                device.createCaptureSession(listOf(pSurface, reader.surface), callback, handler)
-            }
+            createSessionWith(device, listOf(pSurface, reader.surface), callback, handler)
         } catch (_: Exception) {
             val current = synchronized(stateLock) { generation == gen }
             if (current) {
                 stopCamera(notifyPaused = false)
                 reportState(State.Failed)
             }
+        }
+    }
+
+    private fun createSessionWith(
+        device: CameraDevice,
+        surfaces: List<Surface>,
+        callback: CameraCaptureSession.StateCallback,
+        handler: Handler,
+    ) {
+        if (Build.VERSION.SDK_INT >= 28) {
+            From28.createSession(device, surfaces, callback, handler)
+        } else {
+            @Suppress("DEPRECATION")
+            device.createCaptureSession(surfaces, callback, handler)
         }
     }
 
@@ -788,24 +866,48 @@ class CameraPreview(private val app: App) : CameraPreviewView {
         aSurface: Surface,
         gen: Int,
         handler: Handler,
+        recordSurface: Surface? = null,
     ): Boolean {
         return try {
-            val builder = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+            var bounds: LensBounds? = null
+            var requestedZoom = 1.0
+            var requestedExposure = 0L
+            var wantTorch = false
+            var continuousAf = false
+            synchronized(stateLock) {
+                bounds = selectedCamera?.bounds
+                requestedZoom = zoom
+                requestedExposure = exposure
+                wantTorch = torch && hasFlash
+                continuousAf = hasContinuousAf
+            }
+            val zoomValue = if (bounds != null) clampZoom(requestedZoom, bounds.zoom) else 1f
+            val exposureValue = if (bounds != null) clampExposure(requestedExposure, bounds.exposure) else 0
+            val builder = device.createCaptureRequest(
+                if (recordSurface != null) CameraDevice.TEMPLATE_RECORD else CameraDevice.TEMPLATE_PREVIEW,
+            ).apply {
                 addTarget(pSurface)
-                addTarget(aSurface)
+                if (recordSurface != null) addTarget(recordSurface) else addTarget(aSurface)
                 set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
-                if (hasContinuousAf) {
+                if (continuousAf) {
                     set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
                 }
                 set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
-                val wantTorch = torch && hasFlash
-                activeTorch = wantTorch
+                if (bounds != null) {
+                    applyZoom(this, bounds, requestedZoom)
+                    applyExposure(this, bounds, requestedExposure)
+                }
                 set(
                     CaptureRequest.FLASH_MODE,
                     if (wantTorch) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF,
                 )
             }
             captureSession.setRepeatingRequest(builder.build(), null, handler)
+            synchronized(stateLock) {
+                activeTorch = wantTorch
+                activeZoom = zoomValue
+                activeExposure = exposureValue
+            }
             true
         } catch (_: Exception) {
             val current = synchronized(stateLock) { generation == gen }
@@ -817,24 +919,364 @@ class CameraPreview(private val app: App) : CameraPreviewView {
         }
     }
 
-    private fun updateTorch() {
-        synchronized(stateLock) { updateTorchLocked() }
+    private fun updateControls() {
+        synchronized(stateLock) { updateControlsLocked() }
     }
 
-    private fun updateTorchLocked() {
+    private fun updateControlsLocked() {
+        val bounds = selectedCamera?.bounds
         val wantTorch = torch && hasFlash
-        if (wantTorch == activeTorch) return
+        val wantZoom = if (bounds != null) clampZoom(zoom, bounds.zoom) else 1f
+        val wantExposure = if (bounds != null) clampExposure(exposure, bounds.exposure) else 0
+        if (wantTorch == activeTorch && wantZoom == activeZoom && wantExposure == activeExposure) return
         val device = cameraDevice ?: return
         val captureSession = session ?: return
         val pSurface = previewSurface ?: return
         val aSurface = imageReader?.surface ?: return
         val handler = cameraHandler ?: return
         val gen = generation
+        val recorder = activeRecorder
+        val recordSurface = if (recorder != null) {
+            if (recorder.session == null || !recorder.started) return
+            recorder.surface
+        } else {
+            null
+        }
         handler.post {
             val valid = synchronized(stateLock) {
                 generation == gen && cameraDevice === device && session === captureSession
             }
-            if (valid) startRepeating(device, captureSession, pSurface, aSurface, gen, handler)
+            if (valid) startRepeating(device, captureSession, pSurface, aSurface, gen, handler, recordSurface)
+        }
+    }
+
+    private data class RecordingStart(
+        val device: CameraDevice,
+        val selected: SelectedCamera,
+        val gen: Int,
+        val handler: Handler,
+        val audio: Boolean,
+        val limits: VideoLimits,
+    )
+
+    private fun requestStartRecording() {
+        synchronized(stateLock) {
+            if (!attached || paused || !foreground) return
+            recordRequested = true
+        }
+        tryStartRecordingIfReady()
+    }
+
+    private fun requestStopRecording(deliver: Boolean = true) {
+        val handler: Handler?
+        val active: Boolean
+        synchronized(stateLock) {
+            recordRequested = false
+            active = activeRecorder != null
+            handler = cameraHandler
+        }
+        if (!active) return
+        if (handler != null) {
+            handler.post { stopRecordingInternal(deliver = deliver) }
+        } else {
+            stopRecordingInternal(deliver = deliver)
+        }
+    }
+
+    private fun tryStartRecordingIfReady() {
+        val handler: Handler
+        synchronized(stateLock) {
+            if (!recordRequested || recordStartPending || activeRecorder != null) return
+            if (cameraDevice == null || session == null || selectedCamera == null) return
+            if (!attached || paused || !foreground) return
+            val found = cameraHandler ?: return
+            recordStartPending = true
+            handler = found
+        }
+        handler.post { startRecordingNow() }
+    }
+
+    private fun startRecordingNow() {
+        val start: RecordingStart
+        synchronized(stateLock) {
+            recordStartPending = false
+            val device = cameraDevice
+            val selected = selectedCamera
+            val handler = cameraHandler
+            if (!recordRequested || activeRecorder != null || device == null || selected == null || handler == null) return
+            if (!attached || paused || !foreground) return
+            val limits = videoLimits ?: return
+            start = RecordingStart(device, selected, generation, handler, videoAudio, limits)
+        }
+        val limits = start.limits
+        if (limits.duration <= 0L || limits.bytes <= 0L || limits.cache <= 0L || limits.reserve < 0L) {
+            failRecordingStart()
+            return
+        }
+        if (start.audio && !hasAudioPermission(appContext)) {
+            failRecordingStart()
+            return
+        }
+        val temp: File = try {
+            CameraFiles.videos.begin(appContext.cacheDir, limits.bytes, limits.reserve, 1L)
+        } catch (_: Exception) {
+            failRecordingStart()
+            return
+        }
+        val recorder: MediaRecorder
+        val surface: Surface
+        try {
+            recorder = createRecorder(temp, start.selected, start.audio, limits)
+            surface = recorder.surface
+        } catch (_: Exception) {
+            CameraFiles.videos.abort(temp)
+            failRecordingStart()
+            return
+        }
+        val holder = Recording(
+            gen = start.gen,
+            file = temp,
+            maxBytes = limits.bytes,
+            cacheBytes = limits.cache,
+            maxDurationMs = limits.duration,
+            recorder = recorder,
+            surface = surface,
+        )
+        holder.timeout = Runnable { stopRecordingInternal(deliver = true, only = holder) }
+        recorder.setOnInfoListener { _, what, _ ->
+            if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED ||
+                what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED) {
+                holder.limitReached = true
+                start.handler.post { stopRecordingInternal(deliver = true, only = holder) }
+            }
+        }
+        recorder.setOnErrorListener { _, _, _ ->
+            start.handler.post { abortActiveRecording(holder, deliver = true) }
+        }
+        val accepted = synchronized(stateLock) {
+            if (generation != start.gen || cameraDevice !== start.device || activeRecorder != null ||
+                !recordRequested || !attached || paused || !foreground) {
+                false
+            } else {
+                activeRecorder = holder
+                true
+            }
+        }
+        if (!accepted) {
+            releaseRecordingResources(holder)
+            return
+        }
+        val surfaces = synchronized(stateLock) {
+            if (generation == start.gen && activeRecorder === holder && attached && !paused && foreground) {
+                val preview = previewSurface
+                val capture = session
+                if (preview != null && capture != null) preview to capture else null
+            } else {
+                null
+            }
+        }
+        if (surfaces == null) {
+            abortActiveRecording(holder, deliver = true)
+            return
+        }
+        val pSurface = surfaces.first
+        val oldSession = surfaces.second
+        runCatching { oldSession.stopRepeating() }
+        val callback = object : CameraCaptureSession.StateCallback() {
+            override fun onConfigured(captureSession: CameraCaptureSession) {
+                onRecordingConfigured(holder, start.device, pSurface, captureSession, start.gen, start.handler)
+            }
+
+            override fun onConfigureFailed(captureSession: CameraCaptureSession) {
+                runCatching { captureSession.close() }
+                abortActiveRecording(holder, deliver = true)
+            }
+        }
+        try {
+            createSessionWith(start.device, listOf(pSurface, holder.surface), callback, start.handler)
+        } catch (_: Exception) {
+            abortActiveRecording(holder, deliver = true)
+        }
+    }
+
+    private fun onRecordingConfigured(
+        holder: Recording,
+        device: CameraDevice,
+        pSurface: Surface,
+        captureSession: CameraCaptureSession,
+        gen: Int,
+        handler: Handler,
+    ) {
+        val valid = synchronized(stateLock) {
+            if (generation != gen || cameraDevice !== device || activeRecorder !== holder ||
+                !recordRequested || !attached || paused || !foreground) {
+                false
+            } else {
+                holder.session = captureSession
+                session = captureSession
+                true
+            }
+        }
+        if (!valid) {
+            runCatching { captureSession.close() }
+            return
+        }
+        try {
+            holder.recorder.start()
+        } catch (_: Exception) {
+            abortActiveRecording(holder, deliver = true)
+            return
+        }
+        synchronized(stateLock) {
+            if (activeRecorder === holder) holder.started = true
+        }
+        if (!startRepeating(device, captureSession, pSurface, holder.surface, gen, handler, recordSurface = holder.surface)) {
+            deliverVideo(null)
+            return
+        }
+        holder.timeout?.let { handler.postDelayed(it, holder.maxDurationMs.coerceAtMost(Int.MAX_VALUE.toLong())) }
+    }
+
+    private fun stopRecordingInternal(deliver: Boolean, only: Recording? = null) {
+        val rec: Recording
+        val handler: Handler?
+        synchronized(stateLock) {
+            val current = activeRecorder ?: return
+            if (only != null && current !== only) return
+            activeRecorder = null
+            recordRequested = false
+            recordStartPending = false
+            val recordingSession = current.session
+            if (recordingSession != null && session === recordingSession) session = null
+            rec = current
+            handler = cameraHandler
+        }
+        rec.timeout?.let { handler?.removeCallbacks(it) }
+        val oldSession = rec.session
+        runCatching { oldSession?.stopRepeating() }
+        runCatching { oldSession?.close() }
+        val stopped = rec.limitReached || runCatching { rec.recorder.stop() }.isSuccess
+        runCatching { rec.recorder.reset() }
+        runCatching { rec.recorder.release() }
+        runCatching { rec.surface.release() }
+        var stored: File? = null
+        val length = rec.file.length()
+        if (stopped && length > 0L && length <= rec.maxBytes) {
+            stored = runCatching {
+                CameraFiles.videos.commit(appContext.cacheDir, rec.file, length, rec.cacheBytes)
+            }.getOrNull()
+        }
+        if (stored == null) {
+            CameraFiles.videos.abort(rec.file)
+        }
+        restorePreviewAfterRecording(rec.gen)
+        if (deliver) {
+            val video = stored?.let { Video("video.mp4", "video/mp4", it.length(), Image(it)) }
+            deliverVideo(video)
+        }
+    }
+
+    private fun abortActiveRecording(holder: Recording, deliver: Boolean) {
+        val handler: Handler?
+        synchronized(stateLock) {
+            if (activeRecorder !== holder) return
+            activeRecorder = null
+            recordRequested = false
+            recordStartPending = false
+            val recordingSession = holder.session
+            if (recordingSession != null && session === recordingSession) session = null
+            handler = cameraHandler
+        }
+        holder.timeout?.let { handler?.removeCallbacks(it) }
+        val oldSession = holder.session
+        runCatching { oldSession?.stopRepeating() }
+        runCatching { oldSession?.close() }
+        releaseRecordingResources(holder)
+        restorePreviewAfterRecording(holder.gen)
+        if (deliver) deliverVideo(null)
+    }
+
+    private fun releaseRecordingResources(holder: Recording) {
+        runCatching { holder.recorder.reset() }
+        runCatching { holder.recorder.release() }
+        runCatching { holder.surface.release() }
+        CameraFiles.videos.abort(holder.file)
+    }
+
+    private fun failRecordingStart() {
+        synchronized(stateLock) {
+            recordRequested = false
+            recordStartPending = false
+        }
+        deliverVideo(null)
+    }
+
+    private fun restorePreviewAfterRecording(gen: Int) {
+        val device: CameraDevice
+        val selected: SelectedCamera
+        val handler: Handler
+        synchronized(stateLock) {
+            if (generation != gen) return
+            if (!attached || paused || !foreground) return
+            val foundDevice = cameraDevice ?: return
+            val foundSelected = selectedCamera ?: return
+            val foundHandler = cameraHandler ?: return
+            device = foundDevice
+            selected = foundSelected
+            handler = foundHandler
+        }
+        createSession(device, selected, gen, handler)
+    }
+
+    private fun deliverVideo(video: Video?) {
+        val callback = onVideo
+        app.main {
+            val ok = synchronized(stateLock) { attached }
+            if (ok) callback(video)
+        }
+    }
+
+    private fun newRecorder(): MediaRecorder =
+        if (Build.VERSION.SDK_INT >= 31) MediaRecorder(appContext) else legacyRecorder()
+
+    @Suppress("DEPRECATION")
+    private fun legacyRecorder(): MediaRecorder = MediaRecorder()
+
+    private fun createRecorder(file: File, selected: SelectedCamera, audio: Boolean, limits: VideoLimits): MediaRecorder {
+        val recorder = newRecorder()
+        try {
+            if (audio) recorder.setAudioSource(MediaRecorder.AudioSource.CAMCORDER)
+            recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE)
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            recorder.setOutputFile(file)
+            recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+            recorder.setVideoSize(selected.videoSize.width, selected.videoSize.height)
+            recorder.setVideoFrameRate(30) // fixed: steady 30 fps phone video
+            val bitrate = (selected.videoSize.width.toLong() * selected.videoSize.height * 5L).coerceIn(1_000_000L, 12_000_000L).toInt() // fixed: about 5 bits per pixel, kept to phone video range
+            recorder.setVideoEncodingBitRate(bitrate)
+            if (audio) {
+                recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                recorder.setAudioEncodingBitRate(128_000) // fixed: usual AAC voice and ambient bitrate
+                recorder.setAudioSamplingRate(44_100) // fixed: usual camera audio sample rate
+                recorder.setAudioChannels(1)
+            }
+            recorder.setOrientationHint(recordingOrientation(selected))
+            recorder.setMaxDuration(limits.duration.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+            recorder.setMaxFileSize(limits.bytes)
+            recorder.prepare()
+            return recorder
+        } catch (e: Exception) {
+            runCatching { recorder.release() }
+            throw e
+        }
+    }
+
+    private fun recordingOrientation(selected: SelectedCamera): Int {
+        val device = displayRotation()
+        return if (selected.isFront) {
+            (selected.sensorOrientation - device + FULL_TURN) % FULL_TURN
+        } else {
+            (selected.sensorOrientation + device) % FULL_TURN
         }
     }
 
@@ -843,6 +1285,7 @@ class CameraPreview(private val app: App) : CameraPreviewView {
         val ses: CameraCaptureSession?
         val surf: Surface?
         val reader: ImageReader?
+        val rec: Recording?
         val handler: Handler?
         val isPausedOrBg: Boolean
         synchronized(stateLock) {
@@ -851,17 +1294,26 @@ class CameraPreview(private val app: App) : CameraPreviewView {
             ses = session
             surf = previewSurface
             reader = imageReader
+            rec = activeRecorder
             cameraDevice = null
             session = null
             previewSurface = null
             imageReader = null
+            selectedCamera = null
             activeTorch = false
+            activeZoom = 1f
+            activeExposure = 0
+            activeRecorder = null
+            recordRequested = false
+            recordStartPending = false
             handler = cameraHandler
             isPausedOrBg = paused || !foreground
             // Do NOT clear `inFlightOpening` here: an in-flight `openCamera()` callback will still
             // be delivered on `cameraHandler` and must find it alive so it can close its device.
         }
         val closeWork = {
+            rec?.timeout?.let { timeout -> handler?.removeCallbacks(timeout) }
+            rec?.let { releaseRecordingResources(it) }
             runCatching { ses?.stopRepeating() }
             runCatching { ses?.close() }
             runCatching { dev?.close() }
@@ -1020,6 +1472,23 @@ class CameraPreview(private val app: App) : CameraPreviewView {
         val hasContinuousAf: Boolean,
         val previewSize: Size,
         val analysisSize: Size,
+        val isFront: Boolean,
+        val bounds: LensBounds,
+        val videoSize: Size,
+    )
+
+    private class Recording(
+        val gen: Int,
+        val file: File,
+        val maxBytes: Long,
+        val cacheBytes: Long,
+        val maxDurationMs: Long,
+        val recorder: MediaRecorder,
+        val surface: Surface,
+        var session: CameraCaptureSession? = null,
+        var started: Boolean = false,
+        var limitReached: Boolean = false,
+        var timeout: Runnable? = null,
     )
 
     private fun selectCamera(mgr: CameraManager, wanted: Facing): SelectedCamera? {
@@ -1039,6 +1508,14 @@ class CameraPreview(private val app: App) : CameraPreviewView {
             val pSize = pickSize(previewChoices, options)
             // Prefer a stream with the same aspect ratio as the preview so what the user sees is what is read.
             val aSize = pickSizeMatching(yuvChoices, pSize, options)
+            val videoChoices = runCatching {
+                map.getOutputSizes(MediaRecorder::class.java)?.toList().orEmpty()
+            }.getOrDefault(emptyList())
+            val vSize = if (videoChoices.isNotEmpty()) {
+                pickSizeMatching(videoChoices, pSize, options)
+            } else {
+                Size((pSize.width / 2 * 2).coerceAtLeast(2), (pSize.height / 2 * 2).coerceAtLeast(2))
+            }
             val afModes = chars.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: IntArray(0)
             return SelectedCamera(
                 id = id,
@@ -1047,6 +1524,9 @@ class CameraPreview(private val app: App) : CameraPreviewView {
                 hasContinuousAf = CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE in afModes,
                 previewSize = pSize,
                 analysisSize = aSize,
+                isFront = targetLens == CameraCharacteristics.LENS_FACING_FRONT,
+                bounds = lensBounds(chars),
+                videoSize = vSize,
             )
         }
         return null

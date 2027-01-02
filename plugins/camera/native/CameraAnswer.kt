@@ -33,6 +33,22 @@ class CameraAnswer(private val app: App) : Camera {
         call.done(queryHasTorch(app.context, facing))
     }
 
+    override fun zoom_range(call: Call<Zoom>, facing: Facing) {
+        call.done(queryZoom(app.context, facing))
+    }
+
+    override fun exposure_range(call: Call<Exposure>, facing: Facing) {
+        call.done(queryExposure(app.context, facing))
+    }
+
+    override fun allow_audio(call: Tries<Unit>) {
+        if (hasAudioPermission(app.context)) {
+            call.done(Unit)
+        } else {
+            call.fail(Error.Denied)
+        }
+    }
+
     override fun photo(call: Tries<Photo?>, facing: Facing, max_side: Long, max_size: Long, limits: Limits) {
         val (bytes, reserve, cache, parallel) = limits
         if (bytes <= 0 || reserve < 0 || bytes > Long.MAX_VALUE - reserve) return call.fail(Error.Full)

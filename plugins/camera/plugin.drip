@@ -1,3 +1,4 @@
 android {
   permission: "android.permission.CAMERA" for Camera.allow, Camera.photo, CameraPreview
+  permission: "android.permission.RECORD_AUDIO" for Camera.allow_audio
 }
