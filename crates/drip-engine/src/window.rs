@@ -552,7 +552,7 @@ impl Window {
     pub fn settle_marks(&mut self) -> Vec<Vec<u8>> {
         let mut passed = Vec::new();
         for (&id, node) in &mut self.screen.nodes {
-            let Some((across, _, _)) = node.scroll else {
+            let Some((across, ..)) = node.scroll else {
                 continue;
             };
             let pos = node.scrolled[usize::from(!across)];
@@ -967,7 +967,7 @@ impl Window {
             {
                 clip = Some(vis);
             }
-            if let Some((across, _, _)) = node.scroll {
+            if let Some((across, ..)) = node.scroll {
                 scrolls[usize::from(!across)] = true;
             }
             left.extend(node.kids.iter().rev().map(|&kid| (kid, scrolls, clip)));
@@ -991,7 +991,7 @@ impl Window {
             place,
             away: common(place, sight).is_none(),
         });
-        let sight = if let Some((across, clip_cross, _)) = node.scroll {
+        let sight = if let Some((across, clip_cross, ..)) = node.scroll {
             let clip = if clip_cross {
                 place
             } else if across {
@@ -1107,7 +1107,7 @@ fn part(node: &Shown) -> Option<(String, Vec<String>)> {
         Some(Content::Canvas(_) | Content::Counting { .. }) => {}
         Some(Content::Phone { name, .. }) => kind = name.clone(),
         None => {
-            if let Some((across, _, inside)) = node.scroll {
+            if let Some((across, _, _, inside)) = node.scroll {
                 kind = "scroll".into();
                 states.extend(across.then(|| "across".into()));
                 let axis = usize::from(!across);

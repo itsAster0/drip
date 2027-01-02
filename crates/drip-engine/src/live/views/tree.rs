@@ -502,6 +502,12 @@ impl Views {
                 );
                 tree.set_scroll_clip(part.node, clip_cross)
                     .expect("it's a scroll");
+                tree.set_scroll_bars(part.node, tale.is_true(line, told::scroll::BARS))
+                    .expect("it's a scroll");
+            }
+            Means::List => {
+                tree.set_scroll_bars(part.node, tale.is_true(line, told::list::BARS))
+                    .expect("it's a scroll");
             }
             _ => {}
         }

@@ -225,7 +225,7 @@ impl Phone {
     fn scroll(&mut self, to: i32) -> usize {
         let mut nodes = self.window.screen.nodes.iter_mut();
         let (&id, node) = nodes.find(|it| it.1.scroll.is_some()).unwrap();
-        let (across, _, inside) = node.scroll.unwrap();
+        let (across, _, _, inside) = node.scroll.unwrap();
         let axis = usize::from(!across);
         let range = (inside[axis] - node.place[2 + axis]).max(0);
         let clamped = to.clamp(0, range);
@@ -262,7 +262,7 @@ impl Phone {
     fn settle_marks(&mut self) -> usize {
         let mut passed = Vec::new();
         for (&id, node) in &mut self.window.screen.nodes {
-            let Some((across, _, _)) = node.scroll else {
+            let Some((across, ..)) = node.scroll else {
                 continue;
             };
             let pos = node.scrolled[usize::from(!across)];
@@ -7422,7 +7422,7 @@ fn scroll_show_sideways_week_opens_on_first_block_ltr_rtl_and_nested() {
             .screen
             .nodes
             .iter()
-            .find_map(|(&id, n)| matches!(n.scroll, Some((true, _, _))).then_some(id))
+            .find_map(|(&id, n)| matches!(n.scroll, Some((true, ..))).then_some(id))
             .unwrap_or_else(|| panic!("{label}: sideways scroll missing"));
         let cmds: Vec<_> = phone
             .window
@@ -7894,7 +7894,7 @@ fn shared_flight_lands_in_sideways_scroll_opened_to_later_column() {
         .screen
         .nodes
         .iter()
-        .find_map(|(&id, n)| matches!(n.scroll, Some((true, _, _))).then_some(id))
+        .find_map(|(&id, n)| matches!(n.scroll, Some((true, ..))).then_some(id))
         .unwrap();
     assert_eq!(
         phone.window.screen.scroll_to,
@@ -9073,7 +9073,10 @@ fn main() { open(Home()) }
             .screen
             .nodes
             .values()
-            .filter_map(|n| n.scroll.map(|(across, clip_cross, _)| (across, clip_cross)))
+            .filter_map(|n| {
+                n.scroll
+                    .map(|(across, clip_cross, _, _)| (across, clip_cross))
+            })
             .collect()
     };
     assert_eq!(
@@ -9084,6 +9087,70 @@ fn main() { open(Home()) }
     assert_eq!(
         scrolls(&phone),
         vec![(true, true), (true, true), (false, false)]
+    );
+}
+
+#[test]
+fn scroll_bars_sets_default_false_and_toggles_on_scroll_and_list() {
+    let mut phone = Phone::new(
+        r#"
+state shown = false
+screen Home() {
+  column(width: .fill, height: .fill) {
+    button("Toggle") { shown = !shown }
+    scroll(height: 60, width: .fill) { box(height: 300) { text("plain") } }
+    scroll(height: 60, width: .fill, bars: shown) { box(height: 300) { text("dynamic") } }
+    scroll(height: 60, width: .fill, bars: true) { box(height: 300) { text("always") } }
+    list([1, 2, 3], height: 60, width: .fill, bars: shown) { n => box(height: 40) { text("{n}") } }
+    list([1, 2, 3], height: 60, width: .fill, bars: false) { n => box(height: 40) { text("off {n}") } }
+  }
+}
+fn main() { open(Home()) }
+"#,
+    );
+    let bars = |phone: &Phone| -> Vec<(bool, bool, bool)> {
+        phone
+            .window
+            .screen
+            .nodes
+            .values()
+            .filter_map(|n| {
+                n.scroll
+                    .map(|(across, clip_cross, bars, _)| (across, clip_cross, bars))
+            })
+            .collect()
+    };
+    assert_eq!(
+        bars(&phone),
+        vec![
+            (false, true, false),
+            (false, true, false),
+            (false, true, true),
+            (false, true, false),
+            (false, true, false),
+        ]
+    );
+    phone.press("Toggle", "");
+    assert_eq!(
+        bars(&phone),
+        vec![
+            (false, true, false),
+            (false, true, true),
+            (false, true, true),
+            (false, true, true),
+            (false, true, false),
+        ]
+    );
+    phone.press("Toggle", "");
+    assert_eq!(
+        bars(&phone),
+        vec![
+            (false, true, false),
+            (false, true, false),
+            (false, true, true),
+            (false, true, false),
+            (false, true, false),
+        ]
     );
 }
 
@@ -9193,7 +9260,7 @@ fn main() { open(Home()) }
         .screen
         .nodes
         .values()
-        .find(|n| matches!(n.scroll, Some((true, _, _))))
+        .find(|n| matches!(n.scroll, Some((true, ..))))
         .unwrap();
     // c5 starts at 500, inset = 30 -> logical x = 470.
     assert_eq!(side_ltr.scrolled[0], 470);
@@ -9204,7 +9271,7 @@ fn main() { open(Home()) }
         .screen
         .nodes
         .values()
-        .find(|n| matches!(n.scroll, Some((true, _, _))))
+        .find(|n| matches!(n.scroll, Some((true, ..))))
         .unwrap();
     // inside = 1200, view = 300, furthest = 900. logical x = 470 -> physical x = 900 - 470 = 430.
     assert_eq!(side_rtl.scrolled[0], 430);

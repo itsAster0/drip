@@ -140,4 +140,41 @@ internal val scrollTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
+
+    "scroll_clip: bars toggle vertical and horizontal scroll bars on scroll and list while default stays hidden" to {
+        press("Bars")
+        until("bars scrollers ready") {
+            val all = renderer.view.parts().filterIsInstance<ScrollPart>()
+            all.size == 4 && all.count { it.sideways } == 1
+        }
+        settle()
+        // [default scroll, dynamic vertical scroll, sideways scroll, dynamic list], called on the main thread.
+        fun states(): List<Pair<Boolean, Boolean>> {
+            val all = renderer.view.parts().filterIsInstance<ScrollPart>()
+            val side = all.single { it.sideways }
+            val upright = all.filter { !it.sideways }.sortedBy { it.height }
+            return listOf(upright[0], upright[1], side, upright[2]).map {
+                it.isVerticalScrollBarEnabled to it.isHorizontalScrollBarEnabled
+            }
+        }
+        fun fading(): List<Boolean> {
+            val all = renderer.view.parts().filterIsInstance<ScrollPart>()
+            val side = all.single { it.sideways }
+            val upright = all.filter { !it.sideways }.sortedBy { it.height }
+            return listOf(upright[0], upright[1], side, upright[2]).map { it.isScrollbarFadingEnabled }
+        }
+        val off = listOf(false to false, false to false, false to false, false to false)
+        val on = listOf(false to false, true to false, false to true, true to false)
+        val fadeOff = listOf(false, false, false, false)
+        val fadeOn = listOf(false, true, true, true)
+        same(off, main { states() }, "default bars off")
+        same(fadeOff, main { fading() }, "default bars should not fade")
+        press("ToggleBars")
+        until("bars shown") { states() == on }
+        same(fadeOn, main { fading() }, "enabled bars should fade")
+        press("ToggleBars")
+        until("bars hidden again") { states() == off }
+        same(fadeOff, main { fading() }, "bars should not fade once disabled again")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
 )

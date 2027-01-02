@@ -442,7 +442,9 @@ struct Paint {
     place: Option<[i32; 4]>,
     /// Whether a scroll clips across its scroll axis (true by default).
     clip_cross: bool,
-    scroll: Option<(bool, bool, [i32; 2])>,
+    /// Whether a scroll shows Android's scroll bar (false by default).
+    bars: bool,
+    scroll: Option<(bool, bool, bool, [i32; 2])>,
     /// Where a scroll is, from the left and the top: as the renderer said, or as it was told since then. It may be closed before it
     /// shows that and says so.
     scrolled: Option<[i32; 2]>,
@@ -851,6 +853,7 @@ impl Tree {
             slot: 0,
             place: None,
             clip_cross: true,
+            bars: false,
             scroll: None,
             scrolled: None,
             shift: [0; 2],
@@ -2110,6 +2113,16 @@ impl Tree {
         let n = self.known_scroll(id)?;
         if self.paint[n].clip_cross != clip_cross {
             self.paint[n].clip_cross = clip_cross;
+            self.mark_stale(id);
+        }
+        Ok(())
+    }
+
+    /// Whether a scroll shows Android's scroll bar (default `false`).
+    pub fn set_scroll_bars(&mut self, id: Id, bars: bool) -> Result<(), Refused> {
+        let n = self.known_scroll(id)?;
+        if self.paint[n].bars != bars {
+            self.paint[n].bars = bars;
             self.mark_stale(id);
         }
         Ok(())

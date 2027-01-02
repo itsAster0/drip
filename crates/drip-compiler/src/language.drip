@@ -2930,8 +2930,8 @@ pub view input(
   select: (Selection) -> nil = no_selection
   set: (text) -> nil
 ) { }
-/// Can be moved when what is inside has no room. Set `clip_cross: false` to let shadows or overhanging parts draw outside across the scroll direction while still clipping along it.
-pub view scroll(across: bool = false, scroll: Scrolled? = nil, clip_cross: bool = true, body: view) { }
+/// Can be moved when what is inside has no room. Set `clip_cross: false` to let shadows or overhanging parts draw outside across the scroll direction while still clipping along it. Set `bars: true` to show Android's scroll bar.
+pub view scroll(across: bool = false, scroll: Scrolled? = nil, clip_cross: bool = true, bars: bool = false, body: view) { }
 
 pub view column(body: view) { }
 pub view row(body: view) { }
@@ -3133,8 +3133,8 @@ pub view loading() {
 }
 
 /// Makes only the rows that can be seen. A row for which `stays` gives true stays at the top while those after it pass, until the next one
-/// like it comes, such as the day above its classes.
-pub view list<T>(items: [T], scroll: Scrolled? = nil, stays: (T) -> bool = it => false, row: (T) -> view) { }
+/// like it comes, such as the day above its classes. Set `bars: true` to show Android's scroll bar.
+pub view list<T>(items: [T], scroll: Scrolled? = nil, stays: (T) -> bool = it => false, bars: bool = false, row: (T) -> view) { }
 /// Builds what is inside once its own width and height are known, in units, and again when they change.
 /// Its size can't come from what is inside, so give it `.Fill`, `.Part` or a number, or leave it out to fill.
 pub view sized(body: (num, num) -> view) { }

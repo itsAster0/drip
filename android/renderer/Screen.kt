@@ -309,7 +309,13 @@ internal class Screen(
             SHOW_INPUT -> (view as InputPart).show(change.value as Field)
             SELECT -> (view as InputPart).select(change.a, change.b, change.c)
             SHOW_SCROLL -> {
-                (view as ScrollPart).show(change.flag, change.c != 0, change.a, change.b)
+                (view as ScrollPart).show(
+                    change.flag,
+                    change.c and 2 != 0,
+                    change.c and 4 != 0,
+                    change.a,
+                    change.b,
+                )
                 unsettled += view
             }
             SCROLL_TO -> {

@@ -38,7 +38,7 @@ the end, each a `u8` and its values:
 | 7 | `image` | node, source text, fit `u8`, tint colour, four corners `f32` | 0 `fit`, 1 `fill`, 2 `stretch`. The source is a file in the app, or a path that begins with `/` for a file of a plugin. Radii run clockwise from top left in pixels (0 to 100,000), each capped at half the shorter visible side |
 | 8 | `canvas` | node, shapes | What a `canvas` draws |
 | 9 | `input` | node, run `u32`, value text, hint text, style, hint colour, kind `u8`, lines `u16`, on `bool`, purpose `u8`, bits `u8`, most `u16`, enter `u8` | See [typing](#typing) |
-| 10 | `scroll` | node, across `bool`, clip_cross `bool`, width, height `i32` | The size of what is inside; when `clip_cross` is false, clips only along the scroll axis |
+| 10 | `scroll` | node, flags `u8` (`0..=7`), width, height `i32` | The size of what is inside. Bit 0: across. Bit 1: clips across the scroll axis (`clip_cross`). Bit 2: shows Android's scroll bar (`bars`) |
 | 11 | `scroll_to` | node, x, y `i32`, way `u8` | `0` jumps at once and ends a drag or fling. `1` moves smoothly (or jumps with "Remove animations") and yields to an active finger drag. `2` refines a running smooth scroll as unknown `list` heights become known, and is ignored once a user touch, wheel or screen reader action intervenes |
 | 12 | `hears` | node, bits `u16` | 1 tap, 2 long press, 4 drag across, 8 drag up and down, 32 a drag that only gets what a scroll inside doesn't need, 64 touch, 128 tap twice, 256 strokes, 512 takes dropped text, only for a `box`. 16 scrolling, only for a `scroll` |
 | 13 | `says` | node, role `u8`, state bits `u8`, label text, value text | For screen readers |
@@ -73,8 +73,7 @@ the end, each a `u8` and its values:
 Parts: 1 `box`, 2 `text`, 3 `image`, 4 `canvas`, 5 `input`, 6 `scroll`, 7 `phone`, 8 `holder`, 9 `counting`. Children are drawn in order, the last on
 top. A `holder` is a `box`, but nobody can zoom it, and its children are inside a [view from a plugin](native.md#views-inside-a-native-view), which it
 gets with `phone`.
-A box doesn't cut off its children unless its look says so. A scroll clips both axes unless `clip_cross` is false, in which case it clips only along its scroll axis. It shows no scroll bar. Only a field with several lines has Android's,
-while its text moves, because nothing else there says that there is more.
+A box doesn't cut off its children unless its look says so. A scroll clips both axes unless `clip_cross` is false, in which case it clips only along its scroll axis. It shows no scroll bar unless `bars` is true. A field with several lines keeps Android's scroll bar while its text moves, because nothing else there says that there is more.
 
 **Colour**: a kind `u8` and a `u32`. Kind 0 is none, 1 is `0xAARRGGBB`, 2 is a place in the table from `colors`, 3 is a place in the table from `paints` (only on box fill, pressed fill, and canvas figure fill or line).
 
