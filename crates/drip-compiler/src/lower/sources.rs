@@ -379,8 +379,15 @@ impl<'t> Lower<'t> {
     pub(super) fn source_field(&mut self, value: &'t Expr, field: usize) -> Option<Vec<Slot>> {
         let (id, scope) = self.source_place(value)?;
         if field == 5 {
-            let loading = self.state_in(&Hidden::Source(id, Own::SeenLoading), scope);
-            let updated = self.state_in(&Hidden::Source(id, Own::SeenUpdated), scope);
+            let quiet = self.state_readers.contains(&id);
+            debug_assert!(quiet, "`seen.rs` missed somebody who reads `.state`");
+            // Without the quiet copies the values are still right, only the view counts as one that shows the source.
+            let [loading, updated] = match quiet {
+                true => [Own::SeenLoading, Own::SeenUpdated],
+                false => [Own::Loading, Own::Updated],
+            };
+            let loading = self.state_in(&Hidden::Source(id, loading), scope);
+            let updated = self.state_in(&Hidden::Source(id, updated), scope);
             let state_id = self.names["SourceState"][0];
             let of: Rc<[Type]> = [].into();
             let row = self.types.row(state_id, &of);
