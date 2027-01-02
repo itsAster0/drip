@@ -14,6 +14,7 @@ pub(crate) mod marks;
 mod names;
 mod old;
 mod open;
+mod outlives;
 mod part_looks;
 mod renamed;
 mod signs;
@@ -725,6 +726,7 @@ impl<'a> Checker<'a> {
         self.answer_circles();
         self.old_values();
         self.copies_in_loops();
+        self.view_closures_in_state();
         self.messages();
         self.what_is_open();
     }
