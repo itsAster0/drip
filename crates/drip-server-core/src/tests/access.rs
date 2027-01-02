@@ -593,6 +593,165 @@ fn an_old_snapshot_cannot_hide_a_gap_in_the_log() {
 }
 
 #[test]
+fn after_gives_the_same_channels_as_change_for_every_command() {
+    let temp = Temp::new("after-every-command");
+    let now = Arc::new(AtomicU64::new(NOW));
+    let time = now.clone();
+    let mut core = open(&temp);
+    core.keeper.now = Box::new(move || time.load(Ordering::SeqCst));
+    let context = owner(&core);
+    register(&context);
+    let mut seen = send(&context, 1, Delivery::Default).seen;
+    let second = upload(&context, 2);
+    let second = developer("Ann").with_way(second, 0, 0);
+    for (part, bytes) in &second.parts {
+        context.put(APP, *part, bytes).unwrap()
+    }
+    seen = context
+        .release(APP, seen, &second.signed, Delivery::With(rollout()))
+        .unwrap()
+        .seen;
+    let check = |seen: u64, channel: &str, make: &dyn Fn() -> Command| -> u64 {
+        let before = app(&context);
+        let predicted = context.after(APP, seen, channel, make()).unwrap();
+        assert_eq!(app(&context), before, "after wrote the log");
+        let receipt = context.change(APP, seen, channel, make(), "test").unwrap();
+        let after = app(&context);
+        assert_eq!(receipt.seen, seen + 1);
+        assert_eq!(after.0, receipt.seen);
+        assert_eq!(predicted.channels, after.1.channels);
+        assert_eq!(predicted, after.1);
+        after.0
+    };
+    seen = check(seen, "beta", &|| Command::Create);
+    seen = check(
+        seen,
+        "beta",
+        &|| Command::Give {
+            release: 2,
+            rollout: rollout(),
+        },
+    );
+    let shared = Rollout::decode("20, 50 after 1h").unwrap();
+    seen = check(seen, "beta", &|| Command::Share(shared.clone()));
+    seen = check(
+        seen,
+        "beta",
+        &|| Command::Defaults(Rollout::decode("10 | for android 12..").unwrap()),
+    );
+    let scheduled = Rollout::decode(&format!("10, 50 after 1h | at {}", NOW + 3600)).unwrap();
+    seen = check(seen, "main", &|| Command::Share(scheduled.clone()));
+    seen = check(seen, "main", &|| Command::Cancel);
+    seen = check(seen, "preview/p", &|| Command::Preview(3600));
+    now.store(NOW + 3601, Ordering::SeqCst);
+    seen = check(seen, "preview/p", &|| Command::Expire);
+    seen = check(seen, "beta", &|| Command::Advance);
+    seen = check(seen, "main", &|| Command::Stop);
+    seen = check(seen, "beta", &|| Command::Revert(2));
+    assert_eq!(app(&context).0, seen);
+}
+
+fn both_refuse_alike(
+    context: &Context<'_>,
+    seen: u64,
+    channel: &str,
+    make: &dyn Fn() -> Command,
+) {
+    let before = match context.state(Query::App(APP)) {
+        Ok(View::App { seen, .. }) => Some(seen),
+        _ => None,
+    };
+    let after = context.after(APP, seen, channel, make());
+    let change = context.change(APP, seen, channel, make(), "test");
+    let (after, change) = match (after, change) {
+        (Err(after), Err(change)) => (after, change),
+        _ => panic!("expected both to refuse"),
+    };
+    assert_eq!(
+        std::mem::discriminant(&after),
+        std::mem::discriminant(&change)
+    );
+    assert_eq!(after.to_string(), change.to_string());
+    if let Some(before) = before {
+        assert_eq!(app(context).0, before);
+    }
+}
+
+#[test]
+fn after_refuses_with_the_same_words_as_change() {
+    let temp = Temp::new("after-refuses");
+    let core = open(&temp);
+    let context = owner(&core);
+    register(&context);
+    let mut seen = send(&context, 1, Delivery::Default).seen;
+    let second = upload(&context, 2);
+    let second = developer("Ann").with_way(second, 0, 0);
+    for (part, bytes) in &second.parts {
+        context.put(APP, *part, bytes).unwrap()
+    }
+    seen = context
+        .release(APP, seen, &second.signed, Delivery::With(rollout()))
+        .unwrap()
+        .seen;
+    both_refuse_alike(&context, seen - 1, "main", &|| Command::Create);
+    both_refuse_alike(&context, seen, "../bad", &|| Command::Create);
+    both_refuse_alike(
+        &context,
+        seen,
+        "main",
+        &|| Command::Give {
+            release: 99,
+            rollout: rollout(),
+        },
+    );
+    both_refuse_alike(
+        &context,
+        seen,
+        "main",
+        &|| Command::Give {
+            release: 1,
+            rollout: rollout(),
+        },
+    );
+    both_refuse_alike(&context, seen, "main", &|| Command::Preview(3600));
+    both_refuse_alike(&context, seen, "main", &|| Command::Preview(10));
+    both_refuse_alike(
+        &context,
+        seen,
+        "main",
+        &|| Command::Defaults(Rollout::decode("10 | at 1800003600").unwrap()),
+    );
+    both_refuse_alike(&context, seen, "nope", &|| Command::Stop);
+    both_refuse_alike(&context, seen, "main", &|| Command::Cancel);
+    both_refuse_alike(&context, seen, "main", &|| Command::Revert(1));
+    both_refuse_alike(&context, seen, "main", &|| Command::Advance);
+    let limited = core
+        .context(
+            "Ben",
+            &[APP],
+            &[MAIN],
+            &[Action::Share, Action::Defaults],
+        )
+        .unwrap();
+    both_refuse_alike(
+        &limited,
+        seen,
+        "main",
+        &|| Command::Defaults(rollout()),
+    );
+    let other = core
+        .context("Cy", &["in.other"], &["*"], ACTIONS)
+        .unwrap();
+    both_refuse_alike(&other, seen, "main", &|| Command::Create);
+    seen = context
+        .change(APP, seen, "beta", Command::Create, "test")
+        .unwrap()
+        .seen;
+    both_refuse_alike(&context, seen, "beta", &|| Command::Share(rollout()));
+    assert_eq!(app(&context).0, seen);
+}
+
+#[test]
 fn the_rule_in_the_phone_file_matches_the_shared_examples() {
     use drip_engine::release::Facts;
     let temp = Temp::new("rule-table");
