@@ -34,7 +34,7 @@ Everything that isn't built yet lives in one list here, in the order we'd take i
 - [ ] `bytes` type (immutable byte buffer, plus zero-copy worker transfer once built) ([notes](#bytes))
 - [ ] Named `place` storage buckets with own folders/caps (`Saved.size`/`Saved.clear`) and plugin `Store`s ([design](#named-places-and-custom-stores))
 - [ ] In-place list and map mutation in state/records, with Lean proof in `Share.lean` ([design](#changing-a-list-in-place))
-- [ ] Sources and scopes: passing/storing `Source<T>` as a value, sources inside views, `on x.changed` outside scope, `answer(source, val)` for all inputs, priority fetching (`flow`/sources), `keep for` in closed scopes, and two scopes of the same kind open at once
+- [ ] Sources and scopes: passing/storing `Source<T>` as a value, sources inside views, and two scopes of the same kind open at once (`many scope`) *(catch-all `answer(source, ..)`, closed-scope `keep for`, outer `on x.changed`, and priority fetching are built)*
 - [x] Warning when a kept function created in a view is stored in file `state` and outlives its view (`W12`)
 - [ ] UI and rendering: optional visible scroll bars, PDF view export, renderer-driven plugin tracks (`pub track roll`), multi-window and foldable fold rect, `hovered` and keyboard shortcuts, native view scroll/clip rules, and remaining non-shader kernels
 - [ ] Languages and i18n: multi-number and gender forms, `with Language("hi")` in tests *(short day names, `date.show_to` spans, `ago` plugin, and `drip texts` PO/JSON export/import are built)*
