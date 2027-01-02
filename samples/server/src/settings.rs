@@ -166,6 +166,14 @@ mod tests {
         let plain = format!("{:?}", Settings::read(&home).unwrap());
         std::fs::write(home.join("settings"), written).unwrap();
         assert_eq!(format!("{:?}", Settings::read(&home).unwrap()), plain);
+        let doc = include_str!("../../../docs/server.md");
+        for line in first.lines().skip(1) {
+            let (name, value) = line[2..].split_once(' ').unwrap();
+            assert!(
+                doc.contains(&format!("| `{name}` | `{value}` |")),
+                "docs/server.md lacks setting {line}"
+            );
+        }
         std::fs::write(home.join("settings"), &first).unwrap();
         let defaults = Settings::read(&home).unwrap();
         assert_eq!(defaults.listen, "127.0.0.1:8087".parse().unwrap());

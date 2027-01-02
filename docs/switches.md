@@ -113,7 +113,7 @@ Live reads agree within an event until it waits. Another event can then change t
 `drip switch app.drip` lists defaults, cases, timing and which releases declare each name. Add `--json` for scripts.
 The server indexes the checked lists by name. It accepts values from the newest release only and refuses conflicting declarations.
 It marks older names, allows clearing them and shows which releases fall back. It cannot tell how many still run.
-Each name has one override, initially for all at once, with the same [plans, rules, hours and moments](server.md#which-phones-and-when) as releases.
+Each name has one override, initially for all at once, with the same [plans, rules, hours and moments](server.md#channels-shares-and-stopping) as releases.
 Changing only the share keeps the rule and hours. A new value replaces the old one when it begins. Outside the audience the code counts.
 `--cancel` removes a waiting change. `--stop` removes the override, plan and waiting change at any hour.
 The server reserves space for the larger of each name's current and waiting entries. It publishes the complete file even when empty.
