@@ -98,16 +98,16 @@ impl Place {
         Self::custom(name, token, actor, true)
     }
 
-    fn sample(name: &str, parts: &[drip_server_sample::Part<'_>]) -> Self {
+    fn sample(name: &str, parts: &[drip_server::Part<'_>]) -> Self {
         let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("server-{name}"));
         let _ = std::fs::remove_dir_all(&folder);
         let home = folder.join("home");
         std::fs::create_dir_all(&home).unwrap();
-        let mut settings = drip_server_sample::Settings::new(&home);
+        let mut settings = drip_server::Settings::new(&home);
         settings.listen = "127.0.0.1:0".parse().unwrap();
-        let logins = drip_server_sample::Logins::open(&home).unwrap();
+        let logins = drip_server::Logins::open(&home).unwrap();
         let login = logins.add("owner").unwrap();
-        let setup = drip_server_sample::Setup::new(settings).unwrap();
+        let setup = drip_server::Setup::new(settings).unwrap();
         let running = setup.build(parts).unwrap().start("127.0.0.1:0").unwrap();
         Place {
             folder,
@@ -978,10 +978,7 @@ fn post_counts(place: &Place, body: &str) -> u16 {
 
 #[test]
 fn counts_reads_the_sample_counts_part_and_keeps_its_words() {
-    let place = Place::sample(
-        "counts",
-        &[&drip_server_sample::logins, &drip_server_sample::counts],
-    );
+    let place = Place::sample("counts", &[&drip_server::logins, &drip_server::counts]);
     let ann = place.with_login("Ann");
     ann.good(SEND);
     let now = std::time::SystemTime::now()
@@ -1050,7 +1047,7 @@ fn counts_reads_the_sample_counts_part_and_keeps_its_words() {
 
 #[test]
 fn counts_says_plainly_when_the_server_has_no_counts_part() {
-    let place = Place::sample("no-counts", &[&drip_server_sample::logins]);
+    let place = Place::sample("no-counts", &[&drip_server::logins]);
     let ann = place.with_login("Ann");
     ann.good(SEND);
     let text = ann.bad("counts app.drip");
@@ -1094,7 +1091,7 @@ fn main() { if flags.new_list() { return } }
 fn switches_from_the_command_line() {
     let place = Place::sample(
         "switch-cli",
-        &[&drip_server_sample::logins, &drip_server_sample::switches],
+        &[&drip_server::logins, &drip_server::switches],
     );
     let ann = with_switches(&place);
     let list = ann.good("switch app.drip");
@@ -1173,7 +1170,7 @@ fn switches_from_the_command_line() {
 
 #[test]
 fn switches_say_plainly_when_the_server_has_no_switches_part() {
-    let place = Place::sample("no-switches", &[&drip_server_sample::logins]);
+    let place = Place::sample("no-switches", &[&drip_server::logins]);
     let ann = with_switches(&place);
     let text = ann.bad("switch app.drip");
     assert!(text.contains("has no switches"), "{text}");
@@ -1187,7 +1184,7 @@ fn a_release_to_the_public_switch_file() {
 
     let place = Place::sample(
         "switch-wire",
-        &[&drip_server_sample::logins, &drip_server_sample::switches],
+        &[&drip_server::logins, &drip_server::switches],
     );
     let ann = with_switches(&place);
     let get = || {
@@ -2478,9 +2475,9 @@ fn stop_bad_and_revert_bad_use_the_stopping_rule_part() {
     let place = Place::sample(
         "stop-bad",
         &[
-            &drip_server_sample::logins,
-            &drip_server_sample::counts,
-            &drip_server_sample::stop_bad,
+            &drip_server::logins,
+            &drip_server::counts,
+            &drip_server::stop_bad,
         ],
     );
     let ann = place.with_login("Ann");
@@ -2558,7 +2555,7 @@ fn stop_bad_and_revert_bad_use_the_stopping_rule_part() {
 
 #[test]
 fn channel_without_the_stopping_rule_part_shows_no_rule_and_says_it_takes_none() {
-    let place = Place::sample("no-stop-bad", &[&drip_server_sample::logins]);
+    let place = Place::sample("no-stop-bad", &[&drip_server::logins]);
     let ann = place.with_login("Ann");
     ann.good(SEND);
     let detail = ann.good("channel app.drip main");
@@ -2607,7 +2604,7 @@ fn as_array(value: &Json) -> &[Json] {
 
 #[test]
 fn a_login_without_the_history_still_sees_the_channels() {
-    let place = Place::sample("no-history", &[&drip_server_sample::logins]);
+    let place = Place::sample("no-history", &[&drip_server::logins]);
     let ann = place.with_login("Ann");
     ann.good(SEND);
     let hash = drip_engine::release::sha256(b"only-looks");

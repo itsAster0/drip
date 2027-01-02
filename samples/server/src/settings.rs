@@ -59,7 +59,7 @@ impl Settings {
         let path = home.join(SETTINGS);
         let text = fs::read_to_string(&path).map_err(|error| match error.kind() {
             ErrorKind::NotFound => format!(
-                "{} isn't the folder of a server\n  Fix: `drip-server-sample new {}` makes one",
+                "{} isn't the folder of a server\n  Fix: `drip-server new {}` makes one",
                 home.display(),
                 home.display()
             ),
@@ -152,7 +152,7 @@ mod tests {
         let home = temp.join("home");
         let why = Settings::read(&home).unwrap_err();
         assert!(
-            why.contains("isn't the folder of a server\n  Fix: `drip-server-sample new "),
+            why.contains("isn't the folder of a server\n  Fix: `drip-server new "),
             "{why}"
         );
         crate::new(&home).unwrap();

@@ -10,13 +10,13 @@ use crate::{Part, Settings, Setup};
 const OLDEST_OLDER_THAN: u64 = 86_400;
 
 const USAGE: &str = "\
-drip-server-sample new <folder>             Makes the folder of a server, with a file for its settings
-drip-server-sample login <folder> <name> [--app a] [--channel c] [--may state,share,stop]
+drip-server new <folder>             Makes the folder of a server, with a file for its settings
+drip-server login <folder> <name> [--app a] [--channel c] [--may state,share,stop]
                                             Makes a login and shows it once
-drip-server-sample logout <folder> <name>   Takes a login away
-drip-server-sample check <folder>           Reads everything, says what is damaged and how much room it takes, and changes nothing
-drip-server-sample prune <folder>           Removes old unreferenced modules (--keep 10 --older-than 30d --try --yes)
-drip-server-sample run <folder>             Runs until it's stopped. It speaks HTTP, so something that does HTTPS belongs in front";
+drip-server logout <folder> <name>   Takes a login away
+drip-server check <folder>           Reads everything, says what is damaged and how much room it takes, and changes nothing
+drip-server prune <folder>           Removes old unreferenced modules (--keep 10 --older-than 30d --try --yes)
+drip-server run <folder>             Runs until it's stopped. It speaks HTTP, so something that does HTTPS belongs in front";
 
 /// Runs the program with the arguments it was given.
 pub fn serve(parts: &[Part<'_>]) -> ExitCode {
@@ -52,7 +52,7 @@ pub(crate) fn dispatch(args: &[&str], parts: &[Part<'_>]) -> Result<(), String> 
 fn new(home: &Path) -> Result<(), String> {
     crate::new(home)?;
     println!(
-        "Made {}/settings. `drip-server-sample login {} <name>` is next, and then `drip-server-sample run {}`",
+        "Made {}/settings. `drip-server login {} <name>` is next, and then `drip-server run {}`",
         home.display(),
         home.display(),
         home.display()
@@ -121,7 +121,7 @@ fn run_prune(home: &Path, args: &[&str]) -> Result<(), String> {
             "--yes" => yes = true,
             other => {
                 return Err(format!(
-                    "Unknown option `{other}`\nUsage: drip-server-sample prune <folder> [--keep N] [--older-than D] [--try] [--yes]"
+                    "Unknown option `{other}`\nUsage: drip-server prune <folder> [--keep N] [--older-than D] [--try] [--yes]"
                 ));
             }
         }

@@ -1,15 +1,15 @@
 # A release server from parts
 
 `samples/server` is the release server built only on the public interface of
-`drip-server-core`. It is called `drip-server-sample` until `drip` uses the new
-server. Nothing here has to be kept compatible with the old server's data.
+`drip-server-core`. It is the program `drip-server`. Nothing here has to be kept compatible with the
+old server's data.
 
 ## Run it
 
 ```text
-cargo run -p drip-server-sample -- new /srv/drip
-cargo run -p drip-server-sample -- login /srv/drip ann
-cargo run -p drip-server-sample -- run /srv/drip
+cargo run -p drip-server -- new /srv/drip
+cargo run -p drip-server -- login /srv/drip ann
+cargo run -p drip-server -- run /srv/drip
 ```
 
 `check` reads the store and reports damage without changing it. `prune` removes

@@ -29,7 +29,7 @@ drip-engine = { path = "../drip-engine" }
 
 [dev-dependencies]
 drip-plugin = { path = "../drip-plugin" }
-drip-server-sample = { path = "../../samples/server" }
+drip-server = { path = "../../samples/server" }
 # Known QR encoder used only in tests to verify all versions 1-40, EC levels and modes.
 qrcode = { version = "0.14", default-features = false }
 
