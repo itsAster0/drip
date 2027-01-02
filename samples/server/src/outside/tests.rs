@@ -2,7 +2,7 @@ use super::*;
 use crate::tests::{
     Temp, api, publish_air, publish_build, test_keys, test_owner, NOW,
 };
-use crate::{Settings, Setup, webhooks};
+use crate::{Settings, Setup, logins, outside_logins, webhooks};
 use drip_server_core::Delivery;
 use drip_server_core::{Core, Folder};
 use std::collections::{BTreeMap, BTreeSet};
@@ -518,5 +518,161 @@ fn a_redirect_from_a_webhook_is_not_followed() {
     );
     std::thread::sleep(Duration::from_millis(200));
     assert!(target.requests().is_empty());
+    running.stop();
+}
+
+
+fn reply_json(value: &str) -> Reply {
+    Reply::body(value.as_bytes())
+}
+
+#[test]
+fn outside_logins_own_first_cache_expiry_and_a_marked_name() {
+    let backend = Backend::new();
+    backend.plan(|_, request| {
+        let map = request.json();
+        assert_eq!(map.len(), 1);
+        let Some(Json::Text(token)) = map.get("token") else {
+            return Reply::body(b"{}");
+        };
+        if token == "solo:secret" {
+            reply_json(
+                r#"{"name":"owner","apps":["in.example"],"channels":["main"],"may":["state","stop"]}"#,
+            )
+        } else {
+            reply_json(r#"{}"#)
+        }
+    });
+    let world = World::new(
+        "outside-logins",
+        &format!("logins_at {}\n", backend.at("/who")),
+    );
+    let own = logins::make_login(&world.home, "owner", &[]).unwrap();
+    let setup = world.setup();
+    // The outside part can come first in the list; own logins still go first.
+    let running = setup
+        .build(&[&outside_logins, &logins])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    assert!(api(address, "GET", "/v1/state", &own, "", "").starts_with("HTTP/1.1 200 "));
+    assert!(backend.requests().is_empty());
+    let outside = api(address, "GET", "/v1/state", "solo:secret", "", "");
+    assert!(outside.starts_with("HTTP/1.1 200 "), "{outside}");
+    let requests = backend.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].method, "POST");
+    assert_eq!(requests[0].target, "/who");
+    let key = secret(&world.home).unwrap();
+    let header = requests[0].headers.get("drip-signature").unwrap();
+    assert!(verify(&key, header, &requests[0].body, NOW));
+    // The cache keeps the answer for 30 seconds by the token hash.
+    assert!(api(address, "GET", "/v1/state", "solo:secret", "", "").starts_with("HTTP/1.1 200 "));
+    assert_eq!(backend.requests().len(), 1);
+    // The backend uses the same name as an own login; the mark keeps them apart.
+    let seen = crate::tests::test_seen(&world.core, APP);
+    let changed = api(
+        address,
+        "POST",
+        &format!("/v1/change/{APP}"),
+        "solo:secret",
+        "application/json",
+        &format!(r#"{{"seen":{seen},"channel":"main","command":"stop","reason":"mark"}}"#),
+    );
+    assert!(changed.starts_with("HTTP/1.1 200 "), "{changed}");
+    let page = api(
+        address,
+        "POST",
+        &format!("/v1/events/{APP}"),
+        &own,
+        "application/json",
+        r#"{"before":null,"limit":1}"#,
+    );
+    assert!(page.contains(r#""by":"outside:owner""#), "{page}");
+    // After 30 seconds the backend is asked again and can take the token away.
+    backend.plan(|_, _| reply_json(r#"{}"#));
+    world.move_clock(29);
+    assert!(api(address, "GET", "/v1/state", "solo:secret", "", "").starts_with("HTTP/1.1 200 "));
+    assert_eq!(backend.requests().len(), 1);
+    world.move_clock(31);
+    assert!(api(address, "GET", "/v1/state", "solo:secret", "", "").starts_with("HTTP/1.1 401 "));
+    assert_eq!(backend.requests().len(), 2);
+    // "Nobody" is also kept for 30 seconds.
+    assert!(api(address, "GET", "/v1/state", "solo:secret", "", "").starts_with("HTTP/1.1 401 "));
+    assert_eq!(backend.requests().len(), 2);
+    running.stop();
+}
+
+#[test]
+fn outside_logins_refuse_wrong_big_slow_and_redirected_answers_as_nobody() {
+    let target = Backend::new();
+    let backend = Backend::new();
+    let location = target.at("/elsewhere");
+    backend.plan(move |_, request| {
+        let map = request.json();
+        let Some(Json::Text(token)) = map.get("token") else {
+            return Reply::body(b"{}");
+        };
+        match token.as_str() {
+            "extra" => reply_json(
+                r#"{"name":"x","apps":["in.example"],"channels":["*"],"may":["state"],"extra":1}"#,
+            ),
+            "missing" => reply_json(r#"{"name":"x","apps":["in.example"],"may":["state"]}"#),
+            "wrongtype" => reply_json(
+                r#"{"name":"x","apps":"in.example","channels":["*"],"may":["state"]}"#,
+            ),
+            "badapp" => reply_json(
+                r#"{"name":"x","apps":["not an app"],"channels":["*"],"may":["state"]}"#,
+            ),
+            "badmay" => reply_json(
+                r#"{"name":"x","apps":["in.example"],"channels":["*"],"may":["dance"]}"#,
+            ),
+            "badjson" => Reply::body(b"not json"),
+            "big" => {
+                let mut body = br#"{"name":""#.to_vec();
+                body.extend(std::iter::repeat_n(b'a', 70 << 10));
+                body.extend_from_slice(b"\"}");
+                Reply::body(&body)
+            }
+            "slow" => Reply::delay(3.0),
+            "redirect" => Reply {
+                status: 302,
+                body: vec![],
+                delay: Duration::ZERO,
+                headers: vec![("Location".into(), location.clone())],
+            },
+            _ => reply_json(r#"{}"#),
+        }
+    });
+    let world = World::new(
+        "outside-logins-bad",
+        &format!("logins_at {}\n", backend.at("/who")),
+    );
+    let setup = world.setup();
+    let running = setup
+        .build(&[&outside_logins])
+        .unwrap()
+        .start("127.0.0.1:0")
+        .unwrap();
+    let address = running.address;
+    for token in [
+        "extra",
+        "missing",
+        "wrongtype",
+        "badapp",
+        "badmay",
+        "badjson",
+        "big",
+        "redirect",
+        "unknown",
+    ] {
+        let got = api(address, "GET", "/v1/state", token, "", "");
+        assert!(got.starts_with("HTTP/1.1 401 "), "{token}: {got}");
+    }
+    assert!(target.requests().is_empty());
+    let began = Instant::now();
+    assert!(api(address, "GET", "/v1/state", "slow", "", "").starts_with("HTTP/1.1 401 "));
+    assert!(began.elapsed() < Duration::from_secs(2));
     running.stop();
 }
