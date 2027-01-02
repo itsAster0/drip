@@ -16,12 +16,12 @@ import plugin.http.Page
 import plugin.http.Part
 import plugin.http.Send
 
-class HttpAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Http {
-    override fun get(call: Tries<Page>, url: String, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long, headers: Map<String, String>, query: Map<String, String>) =
-        fetchPage(call, url, cookies, connect, wait, redirects, answer, headers, query) { null }
+class HttpAnswer(private val app: App) : Http {
+    override fun get(call: Tries<Page>, url: String, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long, headers: Map<String, String>, query: Map<String, String>, http_engine: Boolean) =
+        fetchPage(call, url, cookies, connect, wait, redirects, answer, headers, query, http_engine) { null }
 
-    override fun post(call: Tries<Page>, url: String, form: Map<String, String>, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long, headers: Map<String, String>, send: Send, query: Map<String, String>) =
-        fetchPage(call, url, cookies, connect, wait, redirects, answer, headers, query) {
+    override fun post(call: Tries<Page>, url: String, form: Map<String, String>, cookies: String, connect: Long, wait: Long, redirects: Long, answer: Long, headers: Map<String, String>, send: Send, query: Map<String, String>, http_engine: Boolean) =
+        fetchPage(call, url, cookies, connect, wait, redirects, answer, headers, query, http_engine) {
             if (send == Send.Parts) form.inParts() else form.plain()
         }
 
@@ -39,7 +39,8 @@ class HttpAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Http {
         limit: Long,
         query: Map<String, String>,
         file_count: Long,
-    ) = fetchPage(call, url, cookies, connect, wait, redirects, answer, headers, query) {
+        http_engine: Boolean,
+    ) = fetchPage(call, url, cookies, connect, wait, redirects, answer, headers, query, http_engine) {
         prepareMultipart(files, form, limit, file_count)
     }
 
@@ -56,7 +57,8 @@ class HttpAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Http {
         headers: Map<String, String>,
         limit: Long,
         query: Map<String, String>,
-    ) = fetchPage(call, url, cookies, connect, wait, redirects, answer, headers, query) {
+        http_engine: Boolean,
+    ) = fetchPage(call, url, cookies, connect, wait, redirects, answer, headers, query, http_engine) {
         preparePut(file, mime, limit)
     }
 
@@ -70,12 +72,13 @@ class HttpAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Http {
         answer: Long,
         headers: Map<String, String>,
         query: Map<String, String>,
+        httpEngine: Boolean,
         makeBody: () -> Body?,
     ) = call.work {
         var body: Body? = null
         try {
             body = makeBody()
-            call.done(ask(call, url, body, answer.toInt(), cookies, connect.toInt(), wait.toInt(), redirects.toInt(), headers, query).page())
+            call.done(ask(app.context, call, url, body, answer.toInt(), cookies, connect.toInt(), wait.toInt(), redirects.toInt(), headers, query, httpEngine).page())
         } catch (error: Broken) {
             call.fail(error.why)
         } finally {

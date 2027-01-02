@@ -51,6 +51,7 @@ pub effect Wire {
 - `at most` caps a setting against an earlier setting of the same type or an app limit like `app.memory`.
 - An effect input defaulted to `settings.<name>` can be overridden per call within the declared range.
 - Plugins with many settings group per-call overrides in one record (`audio.Playback`, `audio.Stream`, `downloads.Limits`, `pick.Limits`, `camera.Limits`, `camera.Reading`).
+- Set `http_engine: true` in `settings http` or `settings downloads` (or per call) to use Android's Chrome-based HTTP stack when available.
 
 ## Environment at build time
 

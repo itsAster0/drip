@@ -103,7 +103,7 @@ open class PicturesAnswer(protected val app: App) : Pictures {
         var kept = false
         try {
             val status = try {
-                askInto(call, url, each.toInt(), half, connect.toInt(), wait.toInt(), redirects.toInt())
+                askInto(app.context, call, url, each.toInt(), half, connect.toInt(), wait.toInt(), redirects.toInt())
             } catch (error: Broken) {
                 // Yesterday's picture is better than none.
                 return@work if (old != null && old.isFile) call.done(Image(old)) else call.fail(error.why)

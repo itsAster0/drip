@@ -71,6 +71,8 @@ pub settings {
   answer: size = 8 MB from 1 KB to 128 MB at most app.memory
   /// Largest total size of files in one upload.
   upload: size = 20 MB from 1 KB to 128 MB
+  /// Use Android's Chrome-based HTTP stack when the phone has it.
+  http_engine: bool = false
 }
 ```
 
@@ -82,7 +84,7 @@ This gives the nearest valid value even for a computed input. Ordinary `checked 
 
 An effect input `wait: duration = settings.wait` also lets one call choose
 `Http.get(url, wait: 5s)` within the declared range. A default like 30s sets no ceiling. Only inputs declared
-this way vary per call. HTTP exposes all seven, `pictures` all but `room`, and `lines` all three (`connect`, `quiet`, `event`).
+this way vary per call. HTTP exposes all eight, `pictures` all but `room`, and `lines` all three (`connect`, `quiet`, `event`).
 Plugins with many settings group per-call overrides into one record whose fields default to the settings (`audio.Playback`, `audio.Stream`, `downloads.Limits`, `pick.Limits`, `camera.Limits`, `camera.Reading`); `sensors` and `sounds` send theirs once on `App.active`.
 The generated Kotlin and Rust interfaces take checked inputs. A setting used as a ceiling (like `room`)
 can only change in `app.drip`. Changes to native input types go through the usual release check.

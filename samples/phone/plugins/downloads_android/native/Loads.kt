@@ -18,7 +18,7 @@ import plugin.downloads.Why
 
 /** Those of a download that began before each had its own. */
 // fixed: the app that began it had these
-private val first = Limits(connect = 15_000, wait = 30_000, redirects = 5, tries = 10, quick = 1, retry = 1000, save = 5000, progress = 1000, notice = 120_000)
+private val first = Limits(connect = 15_000, wait = 30_000, redirects = 5, tries = 10, quick = 1, retry = 1000, save = 5000, progress = 1000, notice = 120_000, http_engine = false)
 
 /** One download, as it's on the disk. What it needs from a script is in there only until it's over. */
 internal class Load(
@@ -253,7 +253,7 @@ internal class Loads private constructor(private val context: Context) {
                     optJSONObject("limits")?.run {
                         Limits(
                             getLong("connect"), getLong("wait"), getLong("redirects"), getLong("tries"), getLong("quick"), getLong("retry"),
-                            getLong("save"), getLong("progress"), getLong("notice"),
+                            getLong("save"), getLong("progress"), getLong("notice"), optBoolean("http_engine", false),
                         )
                     } ?: first,
                     optJSONArray("types")?.let { types -> List(types.length()) { types.getString(it) } }.orEmpty(),
@@ -290,7 +290,7 @@ internal class Loads private constructor(private val context: Context) {
             one.put("limits", with(it.limits) {
                 JSONObject().put("connect", connect).put("wait", wait).put("redirects", redirects).put("tries", tries)
                     .put("quick", quick).put("retry", retry).put("save", save)
-                    .put("progress", progress).put("notice", notice)
+                    .put("progress", progress).put("notice", notice).put("http_engine", http_engine)
             })
             one.put("post", it.isPost).put("mobile", it.onMobile).put("roaming", it.roaming).put("charging", it.charging).put("notice", it.noticeDone)
             one.put("state", if (it.isOpen) "Waiting" else it.state.toString()).put("loaded", it.loaded).put("size", it.size).put("tag", it.tag)

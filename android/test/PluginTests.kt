@@ -34,6 +34,7 @@ import drip.plugin.Outlet
 import drip.plugin.Record
 import drip.plugin.Tries
 import drip.plugin.isOn
+import drip.plugin.openHttp
 import drip.plugin.sameServer
 import drip.plugin.sentTo
 import drip.renderer.CanvasPart
@@ -211,10 +212,10 @@ private class Loading(world: World) {
         path: String, title: String = "A file", to: Place = Place.App, public: Boolean = false, fileName: String? = null,
         headers: Map<String, String> = emptyMap(), secret: Map<String, String> = emptyMap(), cookies: String = "", form: Map<String, String>? = null,
         onMobile: Boolean = true, roaming: Boolean = false, charging: Boolean = false, done: Boolean = false, query: Map<String, String> = emptyMap(), types: List<String> = emptyList(),
-        redirects: Long = 5, tries: Long = 10, retry: Long = 1000,
+        redirects: Long = 5, tries: Long = 10, retry: Long = 1000, httpEngine: Boolean = false, baseUrl: String = "https://a.example.com",
     ) = script.ask(Kinds.nil) {
-        val url = "https://a.example.com$path"
-        val limits = loadLimits.copy(redirects = redirects, tries = tries, retry = retry)
+        val url = "$baseUrl$path"
+        val limits = loadLimits.copy(redirects = redirects, tries = tries, retry = retry, http_engine = httpEngine)
         if (public) {
             downloads.start_public(it, url, path, title, fileName, headers, secret, cookies, form, onMobile, roaming, charging, done, query, types, limits)
         } else {
@@ -447,7 +448,7 @@ private fun World.followsNetworks() {
 // As the settings have them.
 private val limits = PickLimits(bytes = 20L shl 20, reserve = 2L shl 20, cache = 200L shl 20, parallel = 3, timeout = 30_000, photos = 10)
 private val loadLimits = LoadLimits(
-    connect = 15_000, wait = 30_000, redirects = 5, tries = 10, quick = 1, retry = 1000, save = 5000, progress = 1000, notice = 120_000,
+    connect = 15_000, wait = 30_000, redirects = 5, tries = 10, quick = 1, retry = 1000, save = 5000, progress = 1000, notice = 120_000, http_engine = false,
 )
 
 val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
@@ -456,7 +457,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         val answers = LinkedBlockingQueue<Boolean>()
         val stop = main { script.app.hearServers { answers.add(it) } }
         val http = HttpAnswer(script.app)
-        fun get() = script.begin(PageKind) { http.get(it, "https://in.example/status", "", 2000, 2000, 0, 1024, emptyMap(), emptyMap()) }
+        fun get() = script.begin(PageKind) { http.get(it, "https://in.example/status", "", 2000, 2000, 0, 1024, emptyMap(), emptyMap(), false) }
         val release = CountDownLatch(1)
         try {
             for (status in listOf(404, 500)) {
@@ -1292,7 +1293,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         val http = HttpAnswer(script.app)
         val token = "queryMarker77"
         fun get(path: String) = script.ask(PageKind) {
-            http.get(it, "https://a.example.com$path", "", 15000, 30000, 5, 1024, emptyMap(), mapOf("a b" to "$token&é+"))
+            http.get(it, "https://a.example.com$path", "", 15000, 30000, 5, 1024, emptyMap(), mapOf("a b" to "$token&é+"), false)
         }!!
         Web.asked.clear()
         Web.answer = { if (it.path.startsWith("/go")) Reply(302, headers = listOf("Location: /end?x=y")) else Reply(200) }
@@ -1309,9 +1310,9 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         val http = HttpAnswer(script.app)
         // The address has a test of its own.
         fun String?.short() = this?.let { if (it.startsWith("[")) it.substringBeforeLast(", ") + "]" else it }
-        fun get(url: String) = script.ask(PageKind) { http.get(it, url, "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), emptyMap()) }.short()
+        fun get(url: String) = script.ask(PageKind) { http.get(it, url, "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), emptyMap(), false) }.short()
         fun post(path: String) = script.ask(PageKind) {
-            http.post(it, "https://a.example.com$path", mapOf("name" to "Zoë & co", "x" to ""), "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), Send.Plain, emptyMap())
+            http.post(it, "https://a.example.com$path", mapOf("name" to "Zoë & co", "x" to ""), "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), Send.Plain, emptyMap(), false)
         }.short()
         Web.asked.clear()
         Web.answer = { asked ->
@@ -1370,7 +1371,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             heard += asked
             if (asked.path == "/login") Reply(302, headers = listOf("Location: /login/error?why=1")) else Reply(200)
         }
-        fun get(headers: Map<String, String>) = script.ask(PageKind) { http.get(it, "https://a.example.com/login", "", 15_000, 30_000, 5, 8L shl 20, headers, emptyMap()) }
+        fun get(headers: Map<String, String>) = script.ask(PageKind) { http.get(it, "https://a.example.com/login", "", 15_000, 30_000, 5, 8L shl 20, headers, emptyMap(), false) }
         same("[, 200, , https://a.example.com/login/error?why=1]", get(mapOf("User-Agent" to "Mozilla/5.0 (X11)", "x-key" to "a: b")))
         same(listOf("/login", "/login/error?why=1"), heard.map { it.path })
         for (one in heard) same("Mozilla/5.0 (X11) a: b", "${one.headers["user-agent"]} ${one.headers["x-key"]}", "also where the server sends it on")
@@ -1384,7 +1385,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
 
         val form = linkedMapOf("code" to "123456", "a \"b\"\r\n" to "Zoë\r\n--x\r\n", "none" to "")
         same("[, 200, , https://a.example.com/code]", script.ask(PageKind) {
-            http.post(it, "https://a.example.com/code", form, "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), Send.Parts, emptyMap())
+            http.post(it, "https://a.example.com/code", form, "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), Send.Parts, emptyMap(), false)
         })
         val sent = heard.single()
         val between = sent.headers["content-type"]!!.removePrefix("multipart/form-data; boundary=")
@@ -1416,7 +1417,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         }
         /** What the script gets to keep. */
         fun get(url: String, cookies: String): String {
-            val page = script.ask(PageKind) { http.get(it, url, cookies, 15_000, 30_000, 5, 8L shl 20, emptyMap(), emptyMap()) }!!
+            val page = script.ask(PageKind) { http.get(it, url, cookies, 15_000, 30_000, 5, 8L shl 20, emptyMap(), emptyMap(), false) }!!
             check(page.startsWith("[, 200, ")) { page }
             return page.removePrefix("[, 200, ").substringBeforeLast(", ")
         }
@@ -1469,7 +1470,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             // It promises more than it sends, so the other side waits.
             Reply(200, ByteArray(1000), cut = true)
         }
-        val call = script.begin(PageKind) { HttpAnswer(script.app).get(it, "https://a.example.com/slow", "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), emptyMap()) }
+        val call = script.begin(PageKind) { HttpAnswer(script.app).get(it, "https://a.example.com/slow", "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), emptyMap(), false) }
         begun.poll(5, TimeUnit.SECONDS)
         check(Web.left.isEmpty()) { "closed too early" }
         script.app.cancelled(call)
@@ -1521,7 +1522,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             )
             val form = linkedMapOf("note" to "Lunch", "empty" to "")
             val res = script.ask(PageKind) {
-                http.upload(it, "https://a.example.com/receipts", parts, form, "", 15_000, 120_000, 5, 8L shl 20, mapOf("X-Req" to "7"), 20L shl 20, emptyMap(), 10)
+                http.upload(it, "https://a.example.com/receipts", parts, form, "", 15_000, 120_000, 5, 8L shl 20, mapOf("X-Req" to "7"), 20L shl 20, emptyMap(), 10, false)
             }!!
             check(res.startsWith("[ok ")) { res }
             val (reqLine, headers, wire) = received.single()
@@ -1551,7 +1552,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                 received.clear()
                 val randomName = buildString { repeat(32) { append(alphabet[rng.nextInt(alphabet.length)]) } }
                 val r = script.ask(PageKind) {
-                    http.upload(it, "https://a.example.com/rand/$round", listOf(Part("f", randomName, "application/pdf", drip.plugin.Image(pdfFile))), emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), 10)
+                    http.upload(it, "https://a.example.com/rand/$round", listOf(Part("f", randomName, "application/pdf", drip.plugin.Image(pdfFile))), emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), 10, false)
                 }!!
                 check(r.startsWith("[ok ")) { r }
                 val bodyText = String(received.single().third, Charsets.UTF_8)
@@ -1562,7 +1563,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             // Raw PUT single file.
             received.clear()
             val putRes = script.ask(PageKind) {
-                http.put(it, "https://a.example.com/signed/1", drip.plugin.Image(pdfFile), "application/pdf", "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap())
+                http.put(it, "https://a.example.com/signed/1", drip.plugin.Image(pdfFile), "application/pdf", "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), false)
             }!!
             check(putRes.startsWith("[ok ")) { putRes }
             val (putLine, putHeaders, putWire) = received.single()
@@ -1573,20 +1574,20 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             // Redirect rules: cross-host never sends file; same-host 307 rewinds and sends again; same-host 303 follows with GET.
             received.clear()
             same("[elsewhere, 307, , https://a.example.com/away]", script.ask(PageKind) {
-                http.put(it, "https://a.example.com/away", drip.plugin.Image(pdfFile), "application/pdf", "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap())
+                http.put(it, "https://a.example.com/away", drip.plugin.Image(pdfFile), "application/pdf", "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), false)
             })
             same(listOf("PUT /away"), received.map { it.first })
 
             received.clear()
             check(script.ask(PageKind) {
-                http.put(it, "https://a.example.com/again", drip.plugin.Image(pdfFile), "application/pdf", "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap())
+                http.put(it, "https://a.example.com/again", drip.plugin.Image(pdfFile), "application/pdf", "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), false)
             }!!.endsWith(", https://a.example.com/final]"))
             same(listOf("PUT /again", "PUT /final"), received.map { it.first })
             check(received[1].third.contentEquals(pdfFile.readBytes()))
 
             received.clear()
             check(script.ask(PageKind) {
-                http.put(it, "https://a.example.com/see", drip.plugin.Image(pdfFile), "application/pdf", "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap())
+                http.put(it, "https://a.example.com/see", drip.plugin.Image(pdfFile), "application/pdf", "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), false)
             }!!.endsWith(", https://a.example.com/done]"))
             same(listOf("PUT /see", "GET /done"), received.map { it.first })
 
@@ -1594,26 +1595,26 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             received.clear()
             val gone = File(dir, "evicted.jpg")
             check(script.ask(PageKind) {
-                http.upload(it, "https://a.example.com/x", listOf(Part("f", "a.jpg", "image/jpeg", drip.plugin.Image(gone))), emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), 10)
+                http.upload(it, "https://a.example.com/x", listOf(Part("f", "a.jpg", "image/jpeg", drip.plugin.Image(gone))), emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), 10, false)
             }!!.contains("no longer available"))
             check(script.ask(PageKind) {
-                http.put(it, "https://a.example.com/x", drip.plugin.Image(gone), "image/jpeg", "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap())
+                http.put(it, "https://a.example.com/x", drip.plugin.Image(gone), "image/jpeg", "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), false)
             }!!.contains("no longer available"))
             check(script.ask(PageKind) {
-                http.upload(it, "https://a.example.com/x", listOf(Part("f", "a.jpg", "image/jpeg", drip.plugin.Image(photoFile))), emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 1024L, emptyMap(), 10)
+                http.upload(it, "https://a.example.com/x", listOf(Part("f", "a.jpg", "image/jpeg", drip.plugin.Image(photoFile))), emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 1024L, emptyMap(), 10, false)
             }!!.contains("too large"))
             check(script.ask(PageKind) {
-                http.upload(it, "https://a.example.com/x", emptyList(), emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), 10)
+                http.upload(it, "https://a.example.com/x", emptyList(), emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), 10, false)
             }!!.contains("1 and 10"))
             val eleven = List(11) { Part("f", "a.jpg", "image/jpeg", drip.plugin.Image(photoFile)) }
             check(script.ask(PageKind) {
-                http.upload(it, "https://a.example.com/x", eleven, emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), 10)
+                http.upload(it, "https://a.example.com/x", eleven, emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), 10, false)
             }!!.contains("at most 10"))
             check(script.ask(PageKind) {
-                http.upload(it, "https://a.example.com/x", listOf(Part("f", "a.jpg", "image/jpeg\r\nX: 1", drip.plugin.Image(photoFile))), emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), 10)
+                http.upload(it, "https://a.example.com/x", listOf(Part("f", "a.jpg", "image/jpeg\r\nX: 1", drip.plugin.Image(photoFile))), emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), 10, false)
             }!!.contains("type isn't valid"))
             check(script.ask(PageKind) {
-                http.upload(it, "https://a.example.com/x", listOf(Part("", "a.jpg", "image/jpeg", drip.plugin.Image(photoFile))), emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), 10)
+                http.upload(it, "https://a.example.com/x", listOf(Part("", "a.jpg", "image/jpeg", drip.plugin.Image(photoFile))), emptyMap(), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), 10, false)
             }!!.contains("field name"))
             same(0, received.size, "pre-flight failures must not connect")
         } finally {
@@ -1674,7 +1675,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                 true
             }
             val putRes = script.ask(PageKind) {
-                http.put(it, "https://a.example.com/big", drip.plugin.Image(big), "application/octet-stream", "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap())
+                http.put(it, "https://a.example.com/big", drip.plugin.Image(big), "application/octet-stream", "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), false)
             }!!
             val afterHeap = usedHeap()
             same("[ok, 200, , https://a.example.com/big]", putRes)
@@ -1698,7 +1699,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                 true
             }
             same("failed 4 The connection broke off", script.ask(PageKind) {
-                http.put(it, "https://a.example.com/cut", drip.plugin.Image(medium), "application/octet-stream", "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap())
+                http.put(it, "https://a.example.com/cut", drip.plugin.Image(medium), "application/octet-stream", "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), false)
             })
 
             // 3a. Server answers 413 immediately without reading the body (fits in socket buffer) -> returns 413 Page cleanly.
@@ -1713,14 +1714,14 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                 true
             }
             same("[Too large, 413, , https://a.example.com/early413]", script.ask(PageKind) {
-                http.put(it, "https://a.example.com/early413", drip.plugin.Image(mediumSmall), "application/octet-stream", "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap())
+                http.put(it, "https://a.example.com/early413", drip.plugin.Image(mediumSmall), "application/octet-stream", "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), false)
             })
             same(1, earlyAttempts.get(), "413 must not retry")
 
             // 3b. Server answers 413 and closes while streaming 2 MB (> socket buffer) -> fails fast without hanging or retrying.
             earlyAttempts.set(0)
             val earlyLargeRes = script.ask(PageKind) {
-                http.put(it, "https://a.example.com/early413-big", drip.plugin.Image(medium), "application/octet-stream", "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap())
+                http.put(it, "https://a.example.com/early413-big", drip.plugin.Image(medium), "application/octet-stream", "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), false)
             }!!
             check(earlyLargeRes == "[Too large, 413, , https://a.example.com/early413-big]" || earlyLargeRes == "failed 4 The connection broke off") { earlyLargeRes }
             same(1, earlyAttempts.get(), "early 413 on large body must not retry")
@@ -1741,7 +1742,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                 true
             }
             same("failed 1", script.ask(PageKind) {
-                http.put(it, "https://a.example.com/slow-reply", drip.plugin.Image(small), "application/octet-stream", "", 15_000, 300, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap())
+                http.put(it, "https://a.example.com/slow-reply", drip.plugin.Image(small), "application/octet-stream", "", 15_000, 300, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), false)
             })
             releaseSlow.countDown()
 
@@ -1760,7 +1761,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             }
             val stallStart = SystemClock.uptimeMillis()
             same("failed 1", script.ask(PageKind) {
-                http.put(it, "https://a.example.com/stall-write", drip.plugin.Image(big), "application/octet-stream", "", 15_000, 1000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap())
+                http.put(it, "https://a.example.com/stall-write", drip.plugin.Image(big), "application/octet-stream", "", 15_000, 1000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), false)
             })
             val stallElapsed = SystemClock.uptimeMillis() - stallStart
             releaseStall.countDown()
@@ -1787,7 +1788,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             }
             val movingStart = SystemClock.uptimeMillis()
             same("[ok, 200, , https://a.example.com/slow-moving]", script.ask(PageKind) {
-                http.put(it, "https://a.example.com/slow-moving", drip.plugin.Image(moving), "application/octet-stream", "", 15_000, 1000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap())
+                http.put(it, "https://a.example.com/slow-moving", drip.plugin.Image(moving), "application/octet-stream", "", 15_000, 1000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), false)
             })
             val movingElapsed = SystemClock.uptimeMillis() - movingStart
             check(movingElapsed >= 1200L) { "slow-moving finished too fast ($movingElapsed ms) to exceed wait=1000" }
@@ -1810,7 +1811,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                 true
             }
             val call = script.begin(PageKind) {
-                http.put(it, "https://a.example.com/slow-upload", drip.plugin.Image(big), "application/octet-stream", "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap())
+                http.put(it, "https://a.example.com/slow-upload", drip.plugin.Image(big), "application/octet-stream", "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), false)
             }
             check(started.await(5, TimeUnit.SECONDS)) { "upload didn't start" }
             script.app.cancelled(call)
@@ -1903,7 +1904,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                     Part("doc", "application.pdf", "application/pdf", drip.plugin.Image(File(pdfPath))),
                 )
                 same("[done, 200, , https://a.example.com/submit]", script.ask(PageKind) {
-                    http.upload(it, "https://a.example.com/submit", parts, mapOf("kind" to "expense"), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), 10)
+                    http.upload(it, "https://a.example.com/submit", parts, mapOf("kind" to "expense"), "", 15_000, 120_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), 10, false)
                 })
                 val asText = String(uploaded, Charsets.ISO_8859_1)
                 check("Content-Type: image/jpeg" in asText && "Content-Type: application/pdf" in asText && "%PDF-1.7\nhello world\n" in asText) { "missing parts" }
@@ -2209,7 +2210,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             }
         }
         // 1) Uppercase CHARSET= parameter must be honored.
-        val page = script.ask(PageKind) { http.get(it, "https://a.example.com/upper", "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), emptyMap()) }!!
+        val page = script.ask(PageKind) { http.get(it, "https://a.example.com/upper", "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), emptyMap(), false) }!!
         check("Größe" in page) { "expected ISO-8859-1 decoded body, got $page" }
 
         // 2) SSE rejects non-exact media types and cleans up failed entries from `all`.
@@ -2712,7 +2713,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             }
         }
         val script = Script(this)
-        script.ask(PageKind) { HttpAnswer(script.app).get(it, "https://a.example.com/login", "", 15000, 30000, 5, 1024, emptyMap(), emptyMap()) }!!
+        script.ask(PageKind) { HttpAnswer(script.app).get(it, "https://a.example.com/login", "", 15000, 30000, 5, 1024, emptyMap(), emptyMap(), false) }!!
         fun line(host: String, path: String, wide: Boolean, until: Long, name: String) = "$host\t$path\t$wide\ttrue\t$until\t$name\t1"
         val both = listOf(
             jar("who", "ada"), line("a.example.com", "/files", false, 0, "deep"), line("example.com", "/", true, 0, "all"),
@@ -3971,6 +3972,317 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             // Ending the engine closes the socket and stops its thread.
             engine.close()
             until("no websocket thread after engine close") { wsThreads() == 0 }
+        }
+    },
+
+    "http_android http_engine handles GET, POST, upload, PUT, redirects, cookies and errors" to {
+        val script = Script(this)
+        val http = HttpAnswer(script.app)
+        val dir = File(activity.cacheDir, "test-http-engine").apply { deleteRecursively(); mkdirs() }
+        val server = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        val closedPort = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1")).use { it.localPort }
+        // Self-signed TLS server on loopback so HttpEngine rejects the untrusted certificate.
+        val keyStore = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val kmf = javax.net.ssl.KeyManagerFactory.getInstance(javax.net.ssl.KeyManagerFactory.getDefaultAlgorithm()).apply { init(keyStore, null) }
+        val sslCtx = javax.net.ssl.SSLContext.getInstance("TLS").apply { init(kmf.keyManagers, null, null) }
+        val tlsServer = sslCtx.serverSocketFactory.createServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        val seen = CopyOnWriteArrayList<Triple<String, Map<String, String>, ByteArray>>()
+        val releaseSlow = CountDownLatch(1)
+        val alive = java.util.concurrent.atomic.AtomicBoolean(true)
+
+        fun readLine(input: java.io.InputStream): String {
+            val sb = StringBuilder()
+            while (true) {
+                val b = input.read()
+                if (b < 0) throw java.io.EOFException()
+                if (b == '\n'.code) return sb.toString().trimEnd('\r')
+                sb.append(b.toChar())
+            }
+        }
+
+        val httpThread = thread(isDaemon = true) {
+            while (alive.get()) {
+                val sock = runCatching { server.accept() }.getOrNull() ?: break
+                thread(isDaemon = true) {
+                    runCatching {
+                        sock.use { s ->
+                            val input = java.io.BufferedInputStream(s.getInputStream())
+                            val (method, path) = readLine(input).split(" ")
+                            val headers = LinkedHashMap<String, String>()
+                            while (true) {
+                                val line = readLine(input).ifEmpty { break }
+                                headers[line.substringBefore(':').lowercase()] = line.substringAfter(':').trim()
+                            }
+                            val len = headers["content-length"]?.toIntOrNull() ?: 0
+                            val body = ByteArray(len)
+                            var got = 0
+                            while (got < len) {
+                                val n = input.read(body, got, len - got)
+                                if (n < 0) break
+                                got += n
+                            }
+                            val actual = body.copyOf(got)
+                            seen += Triple("$method $path", headers, actual)
+                            val out = s.getOutputStream()
+                            fun reply(status: Int, data: ByteArray, extra: List<String> = emptyList(), cut: Boolean = false) {
+                                val head = (listOf("HTTP/1.1 $status OK", "Connection: close", "Content-Length: ${data.size}") + extra)
+                                    .joinToString("\r\n") + "\r\n\r\n"
+                                out.write(head.toByteArray())
+                                out.write(data, 0, if (cut) data.size / 2 else data.size)
+                                out.flush()
+                            }
+                            when {
+                                path.startsWith("/hello") -> reply(200, "hi:${headers["x-key"]}:$path".toByteArray())
+                                path == "/login" -> reply(302, ByteArray(0), listOf("Location: /home", "Set-Cookie: sid=abc; Path=/"))
+                                path == "/home" -> reply(200, "home:${headers["cookie"]}".toByteArray())
+                                path == "/away" -> reply(302, "other".toByteArray(), listOf("Location: http://127.0.0.2:${server.localPort}/out"))
+                                path == "/form" -> reply(200, "post:${String(actual)}:${headers["cookie"]}".toByteArray())
+                                path == "/empty" -> reply(200, "empty:${actual.size}".toByteArray())
+                                path == "/put" -> reply(200, "put:${actual.size}:${headers["content-type"]}".toByteArray())
+                                path == "/upload" -> reply(200, "up:${actual.size}".toByteArray())
+                                path == "/cut" -> reply(200, ByteArray(4096) { 1 }, cut = true)
+                                path == "/slow" -> releaseSlow.await(5, TimeUnit.SECONDS)
+                                else -> reply(404, "missing".toByteArray())
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val tlsThread = thread(isDaemon = true) {
+            while (alive.get()) {
+                val sock = runCatching { tlsServer.accept() }.getOrNull() ?: break
+                thread(isDaemon = true) {
+                    runCatching {
+                        sock.use { s ->
+                            (s as javax.net.ssl.SSLSocket).startHandshake()
+                            s.getInputStream().read()
+                        }
+                    }
+                }
+            }
+        }
+
+        try {
+            val base = "http://127.0.0.1:${server.localPort}"
+            // Default useEngine=false never wraps in FromEngine; useEngine=true does on API 34+.
+            val plainConn = openHttp(activity, URL("$base/hello"), useEngine = false)
+            check(plainConn.javaClass.simpleName != "FromEngine") { plainConn.javaClass.name }
+            if (Build.VERSION.SDK_INT >= 34) {
+                val engineConn = openHttp(activity, URL("$base/hello"), useEngine = true)
+                same("FromEngine", engineConn.javaClass.simpleName)
+                engineConn.disconnect()
+            }
+
+            // GET with custom header and query.
+            val hello = script.ask(PageKind) {
+                http.get(it, "$base/hello", "", 15_000, 30_000, 5, 8L shl 20, mapOf("X-Key" to "ok"), mapOf("q" to "1 2"), true)
+            }!!
+            same("[hi:ok:/hello?q=1%202, 200, , $base/hello]", hello)
+
+            // Same-host redirect + Set-Cookie + Cookie forwarded to destination.
+            val home = script.ask(PageKind) {
+                http.get(it, "$base/login", "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), emptyMap(), true)
+            }!!
+            check(home.startsWith("[home:sid=abc, 200, ") && "sid\tabc" in home && home.endsWith(", $base/home]")) { home }
+            val jar = home.removePrefix("[home:sid=abc, 200, ").removeSuffix(", $base/home]")
+
+            // Cross-host redirect is not followed (HttpEngine does not deliver redirect bodies).
+            val away = script.ask(PageKind) {
+                http.get(it, "$base/away", "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), emptyMap(), true)
+            }!!
+            same("[, 302, , $base/away]", away)
+
+            // POST with form + cookies, and empty POST.
+            val posted = script.ask(PageKind) {
+                http.post(it, "$base/form", mapOf("a" to "1"), jar, 15_000, 30_000, 5, 8L shl 20, emptyMap(), Send.Plain, emptyMap(), true)
+            }!!
+            check(posted.startsWith("[post:a=1:sid=abc, 200, ") && posted.endsWith(", $base/form]")) { posted }
+            val emptyPost = script.ask(PageKind) {
+                http.post(it, "$base/empty", emptyMap(), "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), Send.Plain, emptyMap(), true)
+            }!!
+            same("[empty:0, 200, , $base/empty]", emptyPost)
+
+            // Streaming PUT and multipart upload with fixed-length streaming mode on HttpEngine.
+            val binBytes = ByteArray(128 * 1024) { (it * 29 + 3).toByte() }
+            val binFile = File(dir, "sample.bin").apply { writeBytes(binBytes) }
+            seen.clear()
+            val putRes = script.ask(PageKind) {
+                http.put(it, "$base/put", drip.plugin.Image(binFile), "application/octet-stream", "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), true)
+            }!!
+            same("[put:${binBytes.size}:application/octet-stream, 200, , $base/put]", putRes)
+            check(seen.single().third.contentEquals(binBytes)) { "PUT bytes differed under HttpEngine" }
+
+            seen.clear()
+            val upRes = script.ask(PageKind) {
+                http.upload(it, "$base/upload", listOf(Part("f", "sample.bin", "application/octet-stream", drip.plugin.Image(binFile))), mapOf("k" to "v"), "", 15_000, 30_000, 5, 8L shl 20, emptyMap(), 20L shl 20, emptyMap(), 10, true)
+            }!!
+            check(upRes.startsWith("[up:") && upRes.endsWith(", $base/upload]")) { upRes }
+            val upWire = String(seen.single().third, Charsets.ISO_8859_1)
+            check("name=\"k\"\r\n\r\nv\r\n" in upWire && "filename=\"sample.bin\"" in upWire) { "multipart missing fields" }
+
+            // Refused port -> Error.Offline (0) for both GET and POST (never "The connection broke off").
+            same("failed 0", script.ask(PageKind) {
+                http.get(it, "http://127.0.0.1:$closedPort/down", "", 5_000, 5_000, 0, 1024, emptyMap(), emptyMap(), true)
+            }, "GET refused under HttpEngine")
+            same("failed 0", script.ask(PageKind) {
+                http.post(it, "http://127.0.0.1:$closedPort/down", mapOf("x" to "1"), "", 5_000, 5_000, 0, 1024, emptyMap(), Send.Plain, emptyMap(), true)
+            }, "POST refused under HttpEngine")
+
+            // Untrusted TLS server -> "The connection to the server isn't safe" for both GET and POST.
+            if (Build.VERSION.SDK_INT >= 34) {
+                same("failed 4 The connection to the server isn't safe", script.ask(PageKind) {
+                    http.get(it, "https://127.0.0.1:${tlsServer.localPort}/tls", "", 5_000, 5_000, 0, 1024, emptyMap(), emptyMap(), true)
+                }, "GET bad TLS under HttpEngine")
+                same("failed 4 The connection to the server isn't safe", script.ask(PageKind) {
+                    http.post(it, "https://127.0.0.1:${tlsServer.localPort}/tls", mapOf("x" to "1"), "", 5_000, 5_000, 0, 1024, emptyMap(), Send.Plain, emptyMap(), true)
+                }, "POST bad TLS under HttpEngine")
+            }
+
+            // Cut body -> "The connection broke off"; slow server -> TimedOut (1).
+            same("failed 4 The connection broke off", script.ask(PageKind) {
+                http.get(it, "$base/cut", "", 5_000, 5_000, 0, 8L shl 20, emptyMap(), emptyMap(), true)
+            })
+            same("failed 1", script.ask(PageKind) {
+                http.get(it, "$base/slow", "", 5_000, 400, 0, 8L shl 20, emptyMap(), emptyMap(), true)
+            })
+
+            // Default http_engine = false still works unchanged against the same server.
+            same("[hi:plain:/hello, 200, , $base/hello]", script.ask(PageKind) {
+                http.get(it, "$base/hello", "", 15_000, 30_000, 5, 8L shl 20, mapOf("X-Key" to "plain"), emptyMap(), false)
+            })
+        } finally {
+            alive.set(false)
+            releaseSlow.countDown()
+            runCatching { server.close() }
+            runCatching { tlsServer.close() }
+            httpThread.join(1000)
+            tlsThread.join(1000)
+            dir.deleteRecursively()
+        }
+    },
+
+    "loads: downloads with http_engine completes, persists setting, and resumes via Range" to {
+        val files = Loading(this)
+        val payload = ByteArray(200_000) { (it * 17 + 11).toByte() }
+        val cutAt = 65_536
+        val server = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        val requests = CopyOnWriteArrayList<Map<String, String>>()
+        val attempts = AtomicInteger(0)
+        val alive = java.util.concurrent.atomic.AtomicBoolean(true)
+
+        fun readLine(input: java.io.InputStream): String {
+            val sb = StringBuilder()
+            while (true) {
+                val b = input.read()
+                if (b < 0) throw java.io.EOFException()
+                if (b == '\n'.code) return sb.toString().trimEnd('\r')
+                sb.append(b.toChar())
+            }
+        }
+
+        val serverThread = thread(isDaemon = true) {
+            while (alive.get()) {
+                val sock = runCatching { server.accept() }.getOrNull() ?: break
+                thread(isDaemon = true) {
+                    runCatching {
+                        sock.use { s ->
+                            val input = java.io.BufferedInputStream(s.getInputStream())
+                            val (method, path) = readLine(input).split(" ")
+                            val headers = LinkedHashMap<String, String>()
+                            headers["_method"] = method
+                            headers["_path"] = path
+                            while (true) {
+                                val line = readLine(input).ifEmpty { break }
+                                headers[line.substringBefore(':').lowercase()] = line.substringAfter(':').trim()
+                            }
+                            val len = headers["content-length"]?.toIntOrNull() ?: 0
+                            val body = ByteArray(len)
+                            var got = 0
+                            while (got < len) {
+                                val n = input.read(body, got, len - got)
+                                if (n < 0) break
+                                got += n
+                            }
+                            headers["_body"] = String(body, 0, got)
+                            requests += headers
+                            val out = s.getOutputStream()
+                            when (path) {
+                                "/resume.bin" -> {
+                                    val range = headers["range"]
+                                    if (range == null && attempts.getAndIncrement() == 0) {
+                                        val head = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/octet-stream\r\nETag: \"v1\"\r\nContent-Length: ${payload.size}\r\n\r\n"
+                                        out.write(head.toByteArray())
+                                        out.write(payload, 0, cutAt)
+                                        out.flush()
+                                    } else {
+                                        val from = range?.removePrefix("bytes=")?.substringBefore('-')?.toIntOrNull() ?: 0
+                                        val rest = payload.size - from
+                                        val head = "HTTP/1.1 206 Partial Content\r\nConnection: close\r\nContent-Type: application/octet-stream\r\nETag: \"v1\"\r\nContent-Range: bytes $from-${payload.size - 1}/${payload.size}\r\nContent-Length: $rest\r\n\r\n"
+                                        out.write(head.toByteArray())
+                                        out.write(payload, from, rest)
+                                        out.flush()
+                                    }
+                                }
+                                "/post.bin" -> {
+                                    val reply = "posted:${headers["_body"]}".toByteArray()
+                                    val head = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/octet-stream\r\nContent-Length: ${reply.size}\r\n\r\n"
+                                    out.write(head.toByteArray())
+                                    out.write(reply)
+                                    out.flush()
+                                }
+                                "/gzip.txt" -> {
+                                    val plain = "compressed payload ".repeat(500).toByteArray()
+                                    val gz = java.io.ByteArrayOutputStream().apply {
+                                        java.util.zip.GZIPOutputStream(this).use { it.write(plain) }
+                                    }.toByteArray()
+                                    val head = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/plain\r\nContent-Encoding: gzip\r\nETag: \"gz1\"\r\nContent-Length: ${gz.size}\r\n\r\n"
+                                    out.write(head.toByteArray())
+                                    out.write(gz)
+                                    out.flush()
+                                }
+                                else -> {
+                                    out.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n".toByteArray())
+                                    out.flush()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        try {
+            val base = "http://127.0.0.1:${server.localPort}"
+            same("", files.start("/resume.bin", retry = 50, httpEngine = true, baseUrl = base))
+            same(State.Done, files.ends(this, "/resume.bin"))
+            check(files.read("/resume.bin").contentEquals(payload)) { "resumed bytes differed under HttpEngine" }
+            same(2, requests.size, "expected initial partial response + Range resume")
+            same("bytes=$cutAt-", requests[1]["range"])
+            same("\"v1\"", requests[1]["if-range"])
+            // Verify http_engine was persisted to disk in downloads/list JSON.
+            val listJson = File(files.private, "list").readText()
+            check("\"http_engine\":true" in listJson) { "http_engine not persisted in $listJson" }
+
+            // Gzip-compressed response under HttpEngine (which ignores Accept-Encoding: identity) finishes with decoded bytes.
+            requests.clear()
+            same("", files.start("/gzip.txt", retry = 50, httpEngine = true, baseUrl = base))
+            same(State.Done, files.ends(this, "/gzip.txt"))
+            same("compressed payload ".repeat(500), String(files.read("/gzip.txt")))
+
+            // POST download with http_engine = true.
+            requests.clear()
+            same("", files.start("/post.bin", form = mapOf("doc" to "42"), httpEngine = true, baseUrl = base))
+            same(State.Done, files.ends(this, "/post.bin"))
+            same("posted:doc=42", String(files.read("/post.bin")))
+            same("POST", requests.single()["_method"])
+        } finally {
+            files.loads.remove("/resume.bin")
+            files.loads.remove("/gzip.txt")
+            files.loads.remove("/post.bin")
+            alive.set(false)
+            runCatching { server.close() }
+            serverThread.join(1000)
         }
     },
 )

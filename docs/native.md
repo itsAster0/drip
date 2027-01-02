@@ -212,6 +212,7 @@ if page.url.has("/login/error") { fail("The code was wrong") }
   `Cookie`, isn't taken, and neither is a line end: then the call fails and nothing is sent. They're `private`, because a key for a server often is one of them.
 - `send: .Parts` sends a form as `multipart/form-data`, as some servers want it. `Http.upload` streams 1 to 10 files by default (`http.file_count`) alongside `form`, and `Http.put` streams one file as the raw body (`PUT`). See [uploads.md](uploads.md).
 - `page.url` is the last address. Some servers answer a wrong password with a redirect and a page that says 200, so only the address tells.
+- `http_engine: true` (in `settings http` or per call) uses Android's Chrome-based `HttpEngine` on Android 14+ (or Android 12+ with S extension 7), and falls back to Android's default client on older phones.
 
 ### Cookies
 
