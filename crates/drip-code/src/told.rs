@@ -105,6 +105,8 @@ things! {
         /// What something follows it by.
         NUMBER 3, "scroll" Int;
         CLIP_CROSS 4, "clip_cross" Bool;
+        /// Whether Android's scroll bar is shown.
+        BARS 5, "bars" Bool;
     }
     grid "draw.grid" dressed true { SITE 0, "site" Int; NAMED 1, "look" Int; COLUMNS 2, "columns" Int; }
     /// The box around a view that has a look.
@@ -190,6 +192,8 @@ things! {
         STAYS 6, "stays" Nums;
         /// Which slot of an item has the key for `scroll.show`: -1 is the item itself, and -2 none.
         KEY 7, "" Int;
+        /// Whether Android's scroll bar is shown.
+        BARS 8, "bars" Bool;
     }
 
     // What a view says about the part around it.
@@ -664,5 +668,9 @@ mod tests {
         assert!(!thing("draw.item").unwrap().may_leave_out(0, None));
         let scroll = thing("draw.scroll").unwrap();
         assert!(!scroll.may_leave_out(scroll::CLIP_CROSS, Some(scroll::NUMBER)));
+        assert!(scroll.may_leave_out(scroll::BARS, Some(scroll::NUMBER)));
+        assert_eq!(scroll.kind(scroll::BARS), Some(Kind::Bool));
+        let list = thing("draw.list").unwrap();
+        assert_eq!(list.kind(list::BARS), Some(Kind::Bool));
     }
 }

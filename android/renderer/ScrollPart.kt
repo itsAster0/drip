@@ -28,10 +28,10 @@ internal const val CROSS_OVERHANG = 1 shl 20
 
 /**
  * Scrolls one way, with the physics and the edges of Android's own `ScrollView`. Scroll boxes inside each other, and views
- * from plugins, agree through Android's nested scrolling: the inner one goes first and passes on what it can't use. It has no scroll bar,
- * and doesn't take Android's style of a `ScrollView`, which would bring one.
+ * from plugins, agree through Android's nested scrolling: the inner one goes first and passes on what it can't use. It takes
+ * Android's `ScrollView` style for its scroll bar, which stays hidden unless `bars` is true.
  */
-internal class ScrollPart(screen: Screen) : Group(screen), Source {
+internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollViewStyle), Source {
     override val access = Access(this, screen)
 
     internal var across = false
@@ -39,6 +39,7 @@ internal class ScrollPart(screen: Screen) : Group(screen), Source {
     val sideways get() = across
     private var clipCross = true
     val clipsCross get() = clipCross
+    private var bars = false
     private var insideWidth = 0
     private var insideHeight = 0
 
@@ -242,19 +243,26 @@ internal class ScrollPart(screen: Screen) : Group(screen), Source {
         isNestedScrollingEnabled = true
         isVerticalFadingEdgeEnabled = false
         isHorizontalFadingEdgeEnabled = false
+        isVerticalScrollBarEnabled = false
+        isHorizontalScrollBarEnabled = false
+        isScrollbarFadingEnabled = false
         access.weigh()
         overScrollMode = OVER_SCROLL_IF_CONTENT_SCROLLS
     }
 
-    fun show(across: Boolean, clipCross: Boolean, width: Int, height: Int) {
-        val clipChanged = this.across != across || this.clipCross != clipCross
+    fun show(across: Boolean, clipCross: Boolean, bars: Boolean, width: Int, height: Int) {
+        val wasBars = this.bars
+        val changed = this.across != across || this.clipCross != clipCross || wasBars != bars
         this.across = across
         this.clipCross = clipCross
+        this.bars = bars
         insideWidth = width
         insideHeight = height
-        isVerticalScrollBarEnabled = !across
-        isHorizontalScrollBarEnabled = false
-        if (clipChanged) invalidate()
+        isVerticalScrollBarEnabled = bars && !across
+        isHorizontalScrollBarEnabled = bars && across
+        isScrollbarFadingEnabled = bars
+        if (bars && !wasBars) awakenScrollBars()
+        if (changed) invalidate()
     }
 
     // What the engine wants waits for the end of the block, because the sizes that limit it may come later.
@@ -384,6 +392,7 @@ internal class ScrollPart(screen: Screen) : Group(screen), Source {
 
     override fun onScrollChanged(x: Int, y: Int, oldX: Int, oldY: Int) {
         super.onScrollChanged(x, y, oldX, oldY)
+        if (bars) awakenScrollBars()
         hurry(abs(x - oldX + y - oldY))
         if (!heard) screen.moved.add(this)
         else if (this !in screen.scrolled) screen.scrolled += this
@@ -969,6 +978,6 @@ internal class ScrollPart(screen: Screen) : Group(screen), Source {
         settled = 0
         wishUnderKeyboard = false
         keyboardWish = null
-        show(false, true, 0, 0)
+        show(false, true, false, 0, 0)
     }
 }

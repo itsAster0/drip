@@ -672,6 +672,7 @@ impl<'t> Lower<'t> {
                     (name, &*input.name),
                     ("list" | "scroll" | "pages", "scroll")
                         | ("scroll", "clip_cross")
+                        | ("scroll" | "list", "bars")
                         | ("list", "stays")
                         | ("input", "selection")
                 )
@@ -836,6 +837,18 @@ impl<'t> Lower<'t> {
         {
             let slots = self.expr_as(value, ty);
             inputs.push((told::scroll::CLIP_CROSS, Say::Slot(slots[0])));
+        }
+        if matches!(name, "scroll" | "list")
+            && let Some((Some(value), ty)) = named("bars")
+            && !matches!(value.kind, ExprKind::Bool(false))
+        {
+            let slots = self.expr_as(value, ty);
+            let at = if name == "list" {
+                told::list::BARS
+            } else {
+                told::scroll::BARS
+            };
+            inputs.push((at, Say::Slot(slots[0])));
         }
         if let ("input", Some((Some(value), ty))) = (name, named("selection")) {
             let slots = self.expr_as(value, ty);

@@ -599,6 +599,8 @@ with the function and its item.
 - **A row that is scrolled away keeps its state**, and so does a screen under another one. Only their parts leave the tree. So an opened row is
   still open when it comes back, and `back` finds the list where it was.
 
+**Scroll bars (`bars: true`)** are off by default on a `scroll` and a `list`, so Android's grey bar stays hidden. Passing `bars: true` shows it along the scroll direction: vertical for an upright `scroll` and a `list`, horizontal for a sideways `scroll`. It fades while idle and comes back while scrolling. `has scroll.bars` checks whether a build supports it.
+
 **`list(rows, stays: row => row.day) { row => .. }`** keeps a row for which this is true at the top while those after it pass, until the next one like it pushes it
 away. The rows are one flat list, with the day above its classes, because then an item that comes or goes is found as in any other list.
 

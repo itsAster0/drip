@@ -40,7 +40,8 @@ internal interface Part {
  * A view with children that the engine has placed. Android would lay out the whole window again when one child asks for it,
  * so [requestLayout] ends here.
  */
-internal abstract class Group(protected val screen: Screen) : ViewGroup(screen.context), Part {
+internal abstract class Group(protected val screen: Screen, style: Int = 0) :
+    ViewGroup(screen.context, null, style), Part {
     override var node: Node? = null
 
     init {

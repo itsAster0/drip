@@ -144,6 +144,8 @@ fn compatible_apps_ship_over_the_air_to_older_engine() {
             "set display width",
             "draw.canvas",
             "draw.shapes",
+            "draw.scroll 5",
+            "draw.list 8",
         ],
     );
     s.write_build_list(1, &old_list);
@@ -155,7 +157,7 @@ fn compatible_apps_ship_over_the_air_to_older_engine() {
     // Update the app without using any of those removed capabilities.
     s.write(
         "main.drip",
-        "screen Home() {\n  column(pad: 12) {\n    text(\"v2\")\n  }\n}\nfn main() { open(Home()) }\n",
+        "screen Home() {\n  column(pad: 12) {\n    text(\"v2\")\n    scroll { text(\"in scroll\") }\n    list([1], bars: false) { n => text(\"row {n}\") }\n  }\n}\nfn main() { open(Home()) }\n",
     );
     let out = s.release();
     assert!(
@@ -363,6 +365,8 @@ fn has_fallbacks_ship_ota_for_all_engine_capabilities() {
             "slip.show",
             "scroll.show",
             "draw.scroll 4",
+            "draw.scroll 5",
+            "draw.list 8",
             "look width 0 4",
             "look height 0 4",
             "window.edges",
@@ -478,6 +482,12 @@ screen Home() {
     } else {
       scroll(across: true) { text(\"fallback clip_cross\") }
     }
+    if has scroll.bars {
+      scroll(bars: true) { text(\"bars\") }
+      list([1], bars: true) { n => text(\"list bars\") }
+    } else {
+      text(\"fallback bars\")
+    }
     if has scroll.inset {
       button(\"Inset\") { scroller.show(\"top\", at: .Start, inset: 48) }
     } else {
@@ -550,6 +560,7 @@ fn main() { open(Home()) }
     assert!(checked.texts.iter().any(|t| t == "fallback least_width"));
     assert!(checked.texts.iter().any(|t| t == "fallback show"));
     assert!(checked.texts.iter().any(|t| t == "fallback clip_cross"));
+    assert!(checked.texts.iter().any(|t| t == "fallback bars"));
     assert!(checked.texts.iter().any(|t| t == "fallback inset"));
     assert!(checked.texts.iter().any(|t| t == "fallback hold"));
     assert!(checked.texts.iter().any(|t| t == "fallback back"));

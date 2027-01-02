@@ -812,7 +812,7 @@ pub enum ExprKind {
     Has(Id, Option<usize>),
     /// A bundled font, picture or icon of the app.
     HasAsset(crate::tree::AssetKind, String),
-    /// An engine capability (`canvas`, `labels`, `arranged`, `shader`, `hold`, `slip`, `look.<field>`, `Display.use`, `on.back`, `scroll.past`, `scroll.turned`, `scroll.show`, `scroll.clip_cross`, `scroll.inset`).
+    /// An engine capability (`canvas`, `labels`, `arranged`, `shader`, `hold`, `slip`, `look.<field>`, `Display.use`, `on.back`, `scroll.past`, `scroll.turned`, `scroll.show`, `scroll.clip_cross`, `scroll.inset`, `scroll.bars`).
     HasCap(String),
     Fail {
         /// An error, or a text that becomes `.Failed`.

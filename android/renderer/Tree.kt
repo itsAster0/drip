@@ -229,9 +229,13 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
             }
             SHOW_SCROLL -> {
                 val node = node(SCROLL)
-                val across = bool()
-                val clipCross = bool()
-                changes += Change(kind, node, a = pixels(0), b = pixels(0), c = if (clipCross) 1 else 0, flag = across)
+                val flags = u8(7, "flags for a scroll")
+                changes += Change(
+                    kind, node,
+                    a = pixels(0), b = pixels(0),
+                    c = flags and 6,
+                    flag = flags and 1 != 0,
+                )
             }
             SCROLL_TO -> changes += Change(kind, node(SCROLL), a = pixels(), b = pixels(), c = u8(2, "a scroll way"))
             HEARS -> {

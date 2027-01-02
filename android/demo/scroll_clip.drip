@@ -1,4 +1,4 @@
-// Cross-axis clipping (`clip_cross: false`) and edge clearance (`inset`) on `scroll` and `list`.
+// Cross-axis clipping (`clip_cross: false`), edge clearance (`inset`), and optional scroll bars (`bars`) on `scroll` and `list`.
 
 type RowItem { key id: text, title: text, tall: int }
 
@@ -14,6 +14,7 @@ fn make_items() -> [RowItem] {
 state items = make_items()
 state mode = "clip"
 state clip_cross = false
+state bars = false
 
 screen Main() {
   let side = scrolled()
@@ -27,6 +28,10 @@ screen Main() {
       button("ScrollRight") { side.show("c1", at: .Start) }
       button("Upright") { mode = "upright" }
       button("Inset") { mode = "inset" }
+    }
+    row(gap: .small) {
+      button("Bars") { mode = "bars" }
+      if mode == "bars" { button("ToggleBars") { bars = !bars } }
     }
     if mode == "clip" {
       box(width: .fill, pad_top: 48, pad_bottom: 48, align: .center) {
@@ -52,6 +57,27 @@ screen Main() {
             }
             box(width: 120, height: 100, fill: #0000FF) { }
           }
+        }
+      }
+    } else if mode == "bars" {
+      column(width: .fill, gap: .small) {
+        scroll(width: .fill, height: 80) {
+          column(width: .fill) {
+            for i in 0..10 { box(width: .fill, height: 40) { text("Default {i}") } }
+          }
+        }
+        scroll(width: .fill, height: 100, bars: bars) {
+          column(width: .fill) {
+            for i in 0..10 { box(width: .fill, height: 40) { text("Dynamic {i}") } }
+          }
+        }
+        scroll(across: true, width: 240, height: 60, bars: bars) {
+          row {
+            for i in 0..10 { box(width: 90, height: 50) { text("Side {i}") } }
+          }
+        }
+        list(items, width: .fill, height: 140, bars: bars) { item =>
+          box(width: .fill, height: 48) { text(item.title) }
         }
       }
     } else {

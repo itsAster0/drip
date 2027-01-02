@@ -493,7 +493,10 @@ fn a_scroll_is_as_large_inside_as_its_children() {
     // 0.8 of 300 - 10.
     assert_eq!(place(&tree, kids[1]), [247, 5, 232, 20]);
     assert_eq!(tree.size(text).unwrap(), [232, 20]);
-    assert_eq!(screen.nodes[&across].scroll, Some((true, true, [726, 30])));
+    assert_eq!(
+        screen.nodes[&across].scroll,
+        Some((true, true, false, [726, 30]))
+    );
     assert_eq!(screen.nodes[&across].scrolled, [0, 0]);
 
     // From right to left the start is at the right, and it stays there when more comes.
@@ -1703,7 +1706,10 @@ fn check_screen(tree: &Tree, screen: &Screen) {
                 paint.says.now.as_deref().cloned().unwrap_or_default()
             );
             if let Some(Kind::Scroll { across }) = node.kind {
-                assert_eq!(shown.scroll, Some((across, paint.clip_cross, node.inside)));
+                assert_eq!(
+                    shown.scroll,
+                    Some((across, paint.clip_cross, paint.bars, node.inside))
+                );
             }
         }
         left.extend(kids);
@@ -2135,7 +2141,7 @@ impl Rows {
     fn finger(&mut self, by: i32) {
         let axis = self.list.axis;
         let node = self.screen.nodes.get_mut(&self.scroll).unwrap();
-        let furthest = node.scroll.unwrap().2[axis] - node.place[2 + axis];
+        let furthest = node.scroll.unwrap().3[axis] - node.place[2 + axis];
         node.scrolled[axis] = (node.scrolled[axis] + by).clamp(0, furthest.max(0));
         self.list.scrolled(&self.tree, node.scrolled);
     }
@@ -2460,7 +2466,7 @@ fn a_header_stays_until_the_next_one_comes() {
                 kid.clone()
             };
             let (at, made) = (node.scrolled[Y], rows.list.made());
-            let furthest = node.scroll.unwrap().2[Y] - 500;
+            let furthest = node.scroll.unwrap().3[Y] - 500;
             let name = |shown: &Shown| match &shown.content {
                 Some(Content::Phone { name, .. }) => name.parse::<usize>().unwrap(),
                 _ => unreachable!(),
@@ -5509,14 +5515,20 @@ fn scroll_clip_cross_toggles_and_re_emits() {
     let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
     let mut screen = Screen::new();
     screen.apply(&tree.present(ruler).unwrap()).unwrap();
-    assert_eq!(screen.nodes[&sc].scroll, Some((true, true, [500, 60])));
+    assert_eq!(
+        screen.nodes[&sc].scroll,
+        Some((true, true, false, [500, 60]))
+    );
     assert!(!format!("{screen}").contains("!clip_cross"));
 
     tree.set_scroll_clip(sc, false).unwrap();
     let bytes = tree.present(ruler).unwrap();
     assert!(!bytes.is_empty());
     screen.apply(&bytes).unwrap();
-    assert_eq!(screen.nodes[&sc].scroll, Some((true, false, [500, 60])));
+    assert_eq!(
+        screen.nodes[&sc].scroll,
+        Some((true, false, false, [500, 60]))
+    );
     assert!(format!("{screen}").contains("!clip_cross"));
 
     // Setting the same value again produces no changes.
@@ -5528,7 +5540,72 @@ fn scroll_clip_cross_toggles_and_re_emits() {
     let bytes = tree.present(ruler).unwrap();
     assert!(!bytes.is_empty());
     screen.apply(&bytes).unwrap();
-    assert_eq!(screen.nodes[&sc].scroll, Some((true, true, [500, 60])));
+    assert_eq!(
+        screen.nodes[&sc].scroll,
+        Some((true, true, false, [500, 60]))
+    );
+}
+
+#[test]
+fn scroll_bars_toggles_and_re_emits() {
+    let mut tree = Tree::new();
+    tree.set_window(300, 200, 1.0, false);
+    let box_node = put(&mut tree, WINDOW, Kind::Box, sized(FILL, FILL));
+    assert_eq!(
+        tree.set_scroll_bars(box_node, true),
+        Err(Refused::OtherPart)
+    );
+
+    let sc = put(
+        &mut tree,
+        box_node,
+        Kind::Scroll { across: false },
+        sized(FILL, FILL),
+    );
+    put(&mut tree, sc, Kind::Box, sized(FILL, Size::Fixed(400.0)));
+
+    let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+    let mut screen = Screen::new();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(
+        screen.nodes[&sc].scroll,
+        Some((false, true, false, [300, 400]))
+    );
+    assert!(!format!("{screen}").contains(" bars"));
+
+    tree.set_scroll_bars(sc, true).unwrap();
+    let bytes = tree.present(ruler).unwrap();
+    assert!(!bytes.is_empty());
+    screen.apply(&bytes).unwrap();
+    assert_eq!(
+        screen.nodes[&sc].scroll,
+        Some((false, true, true, [300, 400]))
+    );
+    assert!(format!("{screen}").contains(" bars"));
+
+    // Setting the same value again produces no changes.
+    tree.set_scroll_bars(sc, true).unwrap();
+    assert!(tree.present(ruler).unwrap().is_empty());
+
+    // Turning it off re-emits.
+    tree.set_scroll_bars(sc, false).unwrap();
+    let bytes = tree.present(ruler).unwrap();
+    assert!(!bytes.is_empty());
+    screen.apply(&bytes).unwrap();
+    assert_eq!(
+        screen.nodes[&sc].scroll,
+        Some((false, true, false, [300, 400]))
+    );
+
+    // Wire flags are validated: only 0 to 7.
+    for bad in [8u8, 9, 255] {
+        let mut block = vec![1, change::SCROLL];
+        sc.put(&mut block);
+        block.push(bad);
+        0i32.put(&mut block);
+        0i32.put(&mut block);
+        assert!(screen.apply(&block).is_err(), "{bad}");
+    }
 }
 
 #[test]
