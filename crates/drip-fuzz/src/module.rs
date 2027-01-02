@@ -199,6 +199,8 @@ pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
             error: inside.unwrap_or(0).into(),
             fresh: rng.percent(50).then_some(first + 3),
             keep: rng.percent(50).then_some(first + 3),
+            seen_updated: rng.percent(50).then_some(first),
+            seen_loading: rng.percent(50).then_some(first + 2),
             changed: changed.clone(),
         });
     }

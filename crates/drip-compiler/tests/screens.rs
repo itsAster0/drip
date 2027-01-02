@@ -8885,3 +8885,61 @@ fn main() { go(Home()) }
     phone.answer();
     assert!(phone.has("state false true 1"), "{}", phone.window.screen);
 }
+
+#[test]
+fn a_source_without_state_reads_has_no_quiet_states_and_the_same_bytes() {
+    let base = r#"
+source news: text = load()
+fn load() -> text! {
+  wait(1s)
+  return "one"
+}
+screen Home() {
+  text("value {news.value != nil}")
+}
+fn main() { go(Home()) }
+"#;
+    let build = |text: &str| {
+        let app = app(text);
+        let main = app
+            .decls
+            .iter()
+            .position(|it| it.name == "main" && matches!(it.kind, DeclKind::Fn(_)))
+            .expect("main");
+        let built = build_to_run(&app, &[main]).unwrap_or_else(|errors| panic!("{errors:?}"));
+        let bytes = drip_code::encode(&built.module);
+        (built.module, bytes)
+    };
+    let (module, bytes) = build(base);
+    assert!(module.sources[0].seen_updated.is_none());
+    assert!(module.sources[0].seen_loading.is_none());
+    let quiet = |name: &str| name.ends_with(" state updated") || name.ends_with(" state loading");
+    assert!(
+        !module.states.iter().any(|it| quiet(&it.name)),
+        "{:?}",
+        module.states
+    );
+    // A function that is not built and reads `.state` adds nothing, so the module has the same bytes.
+    let unused = format!("{base}\nfn unused() -> bool {{ news.state.loading }}\n");
+    let (unused_module, unused_bytes) = build(&unused);
+    assert_eq!(bytes, unused_bytes);
+    assert_eq!(module.sources, unused_module.sources);
+    // Built code that reads `.state`, also through a name, gets both quiet states.
+    for read in [
+        r#"text("state {news.state.loading}")"#,
+        r#"let one = news
+  text("state {one.state.loading}")"#,
+    ] {
+        let source = base.replace(r#"text("value {news.value != nil}")"#, read);
+        let (module, _) = build(&source);
+        assert!(module.sources[0].seen_updated.is_some());
+        assert!(module.sources[0].seen_loading.is_some());
+        let names: Vec<_> = module
+            .states
+            .iter()
+            .filter(|it| quiet(&it.name))
+            .map(|it| &*it.name)
+            .collect();
+        assert_eq!(names.len(), 2, "{names:?}");
+    }
+}

@@ -10,7 +10,7 @@ use crate::{
 const START: &[u8; 4] = b"DRIP";
 /// Module container format version. Bumped only when the container framing itself changes,
 /// not when an instruction, look field, setting, or engine effect is added.
-pub const FORMAT: u32 = 19;
+pub const FORMAT: u32 = 20;
 /// The section with the functions for callers from outside.
 const EXPORTS: u8 = 1;
 /// A section from this number on says something that the module also runs without. Whoever doesn't know it skips it.
@@ -285,7 +285,12 @@ pub fn encode(module: &Module) -> Vec<u8> {
         u32_out(out, &source.old);
         u32_out(out, &source.loading);
         u32_out(out, &source.error);
-        for at in [source.fresh, source.keep] {
+        for at in [
+            source.fresh,
+            source.keep,
+            source.seen_updated,
+            source.seen_loading,
+        ] {
             u32_out(out, &at.map_or(0, |at| at.wrapping_add(1)));
         }
         list(out, &source.changed, u32_out);
@@ -463,7 +468,7 @@ pub fn decode(bytes: &[u8]) -> Result<Module, Refused> {
                 every: r.bool()?,
             })
         })?,
-        sources: r.list(36, |r| {
+        sources: r.list(44, |r| {
             Ok(Source {
                 fetch: r.u32()?,
                 value: r.u32()?,
@@ -473,6 +478,8 @@ pub fn decode(bytes: &[u8]) -> Result<Module, Refused> {
                 error: r.u32()?,
                 fresh: r.u32()?.checked_sub(1),
                 keep: r.u32()?.checked_sub(1),
+                seen_updated: r.u32()?.checked_sub(1),
+                seen_loading: r.u32()?.checked_sub(1),
                 changed: r.list(4, Reader::u32)?,
             })
         })?,
@@ -876,6 +883,8 @@ mod tests {
                 error: 5,
                 fresh: None,
                 keep: Some(0),
+                seen_updated: Some(1),
+                seen_loading: None,
                 changed: vec![0x0102_0304],
             }],
             groups: vec![vec![], vec![1, 0x0102_0304]],
@@ -1075,6 +1084,8 @@ mod tests {
                 error: 7,
                 fresh: Some(6),
                 keep: None,
+                seen_updated: Some(9),
+                seen_loading: Some(10),
                 changed: vec![8],
             }],
             groups: vec![vec![6]],
@@ -1111,7 +1122,7 @@ mod tests {
             }],
         };
         let bytes: &[&[u8]] = &[
-            b"DRIP\x13\0\0\0",
+            b"DRIP\x14\0\0\0",
             b"\x01\0\0\0\x05\x03\0\x02\x01",
             b"\x01\0\0\0\x01\0\0\0R\x01\0\0\0\x05\0",
             b"\x01\0\0\0\x01\0\0\0f\x01\0\0\0\x02\x01\x01\0\0\0\x01\x01\0\0\0\x03\0",
@@ -1134,7 +1145,7 @@ mod tests {
             b"\x01\0\0\0\x01\0\0\0t\x04\0\0\0\x01\0",
             b"\x01\0\0\0\x01\0\0\0\x02\0\0\0\x03\0\0\0\x04\0\0\0\x05\0\0\0",
             b"\x07\0\0\0",
-            b"\x07\0\0\0\0\0\0\0\x01\0\0\0\x08\0\0\0",
+            b"\x07\0\0\0\0\0\0\0\x0a\0\0\0\x0b\0\0\0\x01\0\0\0\x08\0\0\0",
             b"\x01\0\0\0\x01\0\0\0\x06\0\0\0",
             b"\x02\0\0\0\0\x01\0\0\0\x01\0\0\0O\0",
             b"\x01\x02\0\0\0\x01\0\0\0o\x01\x03\0\x04\0\0\0",

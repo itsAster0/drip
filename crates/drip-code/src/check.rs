@@ -660,6 +660,12 @@ fn source(m: &Module, source: &Source) -> Rule {
     for at in [source.fresh, source.keep].into_iter().flatten() {
         holds(at, &[Type::Int])?;
     }
+    for at in source.seen_updated.iter() {
+        holds(*at, &[Type::Bool, Type::Int])?;
+    }
+    for at in source.seen_loading.iter() {
+        holds(*at, &[Type::Bool])?;
+    }
     let starts = |at: u32| {
         let start = m.starts.get(at as usize);
         let start = start.ok_or("a source names an unknown start")?;
@@ -2521,6 +2527,8 @@ mod tests {
             error: states,
             fresh: Some(states + 4),
             keep: Some(states + 4),
+            seen_updated: Some(states + 1),
+            seen_loading: Some(states + 3),
             changed: vec![2],
         }];
         m
@@ -2529,6 +2537,11 @@ mod tests {
     #[test]
     fn the_parts_of_a_source_fit() {
         assert!(check(with_source()).is_ok());
+        // Fields may share a state with the same type and scope, as `fresh` and `keep` do.
+        let mut shared = with_source();
+        let updated = shared.sources[0].updated;
+        shared.sources[0].seen_updated = Some(updated);
+        assert!(check(shared).is_ok());
         // What runs after an answer can be in another kind of scope, such as the app.
         let mut m = with_source();
         let func = m.funcs.len() as u32;
@@ -2548,8 +2561,20 @@ mod tests {
         assert_eq!(wrong(|m| m.sources[0].old += 2), ty);
         assert_eq!(wrong(|m| m.sources[0].loading += 1), ty);
         assert_eq!(wrong(|m| m.sources[0].fresh = Some(m.sources[0].old)), ty);
+        assert_eq!(
+            wrong(|m| m.sources[0].seen_updated = Some(m.sources[0].old)),
+            ty
+        );
+        assert_eq!(
+            wrong(|m| m.sources[0].seen_loading = Some(m.sources[0].fresh.unwrap())),
+            ty
+        );
+        assert_eq!(wrong(|m| m.sources[0].seen_updated = Some(99)), unknown);
+        assert_eq!(wrong(|m| m.sources[0].seen_loading = Some(99)), unknown);
         // `count`, of the app
         assert_eq!(wrong(|m| m.sources[0].old = 1), APART);
+        assert_eq!(wrong(|m| m.sources[0].seen_updated = Some(1)), APART);
+        assert_eq!(wrong(|m| m.sources[0].seen_loading = Some(1)), APART);
         assert_eq!(wrong(|m| m.sources[0].error = 1), APART);
         assert_eq!(wrong(|m| m.sources[0].error = 99), unknown);
         assert_eq!(

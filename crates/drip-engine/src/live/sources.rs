@@ -159,7 +159,7 @@ impl Sources {
             return None;
         };
         for source in &self.all {
-            if let Some(mirror) = source.mirror_updated
+            if let Some(mirror) = source.seen_updated
                 && value >= source.updated
                 && value - source.updated < 2
             {
@@ -168,7 +168,7 @@ impl Sources {
                     value: mirror + (value - source.updated),
                 });
             }
-            if let Some(mirror) = source.mirror_loading
+            if let Some(mirror) = source.seen_loading
                 && value == source.loading
             {
                 return Some(Cell::State {
@@ -629,8 +629,8 @@ impl<I: Interpreter + Draws> Live<I> {
             .collect();
         for source in sources {
             for (actual, mirror) in [
-                (source.updated, source.mirror_updated),
-                (source.loading, source.mirror_loading),
+                (source.updated, source.seen_updated),
+                (source.loading, source.seen_loading),
             ] {
                 let Some(mirror) = mirror else { continue };
                 let Some(values) = self.vm.state_values(scope, actual) else {

@@ -21,6 +21,7 @@ merging costs. **No new instruction:** a source is states, one function that fet
 | `loading` | Bool | `refresh()` sets it, and so does the engine |
 | `error` | Any | Why the last fetch failed. Only the script uses it, but a screen that shows it shows the source |
 | `fresh` `keep` | Int | How many milliseconds, when the source has them |
+| `seen_updated` `seen_loading` | Bool, Int; Bool | Quiet copies of `updated` and `loading` for `x.state`, made only when `x.state` is read somewhere in the app |
 | `changed` | Starts | Each `on x.changed`, which takes only its own scope |
 
 All of these but `changed` are in one kind of scope. `value`, `updated` and `old` are saved in a `saved source`.
@@ -45,7 +46,7 @@ value of every type.
 **Why `refresh()` sets a state:** the screen shows that it's loading in the same moment, and `else undo` takes it back like
 anything else.
 
-**Looking at a source without fetching:** `x.state.loading` and `x.state.updated` give the state as it is. The engine keeps a quiet copy of `updated` and `loading` for this field, which isn't among the cells that show a source, so reading it in a view draws again when it changes but starts no fetch. `value`, `error`, `updated`, `is_old` and `loading` still show the source as before.
+**Looking at a source without fetching:** `x.state.loading` and `x.state.updated` give the state as it is. The compiler adds quiet copies of `updated` and `loading` to the module for this field, only when the app reads `.state`. They aren't among the cells that show a source, so reading them in a view draws again when it changes but starts no fetch. `value`, `error`, `updated`, `is_old` and `loading` still show the source as before.
 
 ## What the engine does
 

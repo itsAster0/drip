@@ -838,6 +838,10 @@ pub struct Source {
     pub fresh: Option<u32>,
     /// `Int`: after how many milliseconds an answer goes.
     pub keep: Option<u32>,
+    /// `Bool`, `Int`: a quiet copy of `updated` for `source.state`, or none when no `.state` is read.
+    pub seen_updated: Option<u32>,
+    /// `Bool`: a quiet copy of `loading` for `source.state`, or none when no `.state` is read.
+    pub seen_loading: Option<u32>,
     /// Starts that run after an answer that was different, each in all open scopes of its kind. That can be another kind than the
     /// one of the source. They take only the scope, or nothing for the app, and have no results.
     pub changed: Vec<u32>,

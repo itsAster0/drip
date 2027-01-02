@@ -121,12 +121,13 @@ impl<'t> Lower<'t> {
             changed: vec![],
         });
         let parts = self.source_parts(id);
+        let seen = self.state_readers.contains(&id);
         let mut state = |own| self.state(&Hidden::Source(id, own));
         let all = [Own::Value, Own::Updated, Own::Old, Own::Loading, Own::Error].map(&mut state);
         let fresh = parts.fresh.map(|_| state(Own::Fresh));
         let keep = parts.keep.map(|_| state(Own::Keep));
-        let seen_updated = state(Own::SeenUpdated);
-        let seen_loading = state(Own::SeenLoading);
+        let seen_updated = seen.then(|| state(Own::SeenUpdated));
+        let seen_loading = seen.then(|| state(Own::SeenLoading));
         let listeners = self.listeners(id).into_iter();
         let changed = listeners.map(|on| self.changed_start(on).0).collect();
         let source = &mut self.tables.sources[at];
@@ -138,8 +139,8 @@ impl<'t> Lower<'t> {
             source.error,
         ] = all;
         (source.fresh, source.keep, source.changed) = (fresh, keep, changed);
-        source.seen_updated = Some(seen_updated);
-        source.seen_loading = Some(seen_loading);
+        source.seen_updated = seen_updated;
+        source.seen_loading = seen_loading;
         at
     }
 
@@ -407,7 +408,9 @@ impl<'t> Lower<'t> {
             }
         };
         self.write_state(&Hidden::Source(id, own), scope, slots.clone());
-        self.write_state(&Hidden::Source(id, mirror), scope, slots);
+        if self.state_readers.contains(&id) {
+            self.write_state(&Hidden::Source(id, mirror), scope, slots);
+        }
     }
 
     /// `courses.value` as something that can be set.
@@ -1353,7 +1356,7 @@ impl<'t> Lower<'t> {
 /// Every `saved` whose loss somebody would notice, with its type. A source is one when the app has a field of its own in it: the rest
 /// of it is fetched again.
 pub(crate) fn saved(app: &App) -> Vec<SavedType> {
-    let mut lower = Lower::of(app, ALL, &|_| true, &|_| true, None);
+    let mut lower = Lower::of(app, &[], ALL, &|_| true, &|_| true, None);
     let mut all = vec![];
     for (id, decl) in app.decls.iter().enumerate() {
         let (now, source) = match &decl.kind {

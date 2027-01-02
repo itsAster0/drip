@@ -82,8 +82,8 @@ pub struct Source {
     pub fresh: Option<u32>,
     pub keep: Option<u32>,
     /// Quiet copies of `updated` and `loading` for `source.state`, which don't make a view show a source.
-    pub mirror_updated: Option<u32>,
-    pub mirror_loading: Option<u32>,
+    pub seen_updated: Option<u32>,
+    pub seen_loading: Option<u32>,
     /// The names of what runs after an answer that was different.
     pub changed: Vec<u32>,
 }

@@ -648,8 +648,8 @@ impl Interpreter for Toy {
             error: first(s.name),
             fresh: s.fresh.map(first),
             keep: s.keep.map(first),
-            mirror_updated: None,
-            mirror_loading: None,
+            seen_updated: None,
+            seen_loading: None,
             changed: vec![],
         };
         let sources = module.sources.iter().map(source).collect();

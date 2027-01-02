@@ -9,7 +9,7 @@ Numbers are little-endian. A list is its length as `u32`, then its items.
 
 | Part | Bytes |
 |---|---|
-| Start | `DRIP`, then the container format (`FORMAT`) as `u32`, now 19 |
+| Start | `DRIP`, then the container format (`FORMAT`) as `u32`, now 20 |
 | `types` | A list of 5 bytes each: the number of the case (`Int` 0, `Num` 1, `Bool` 2, `Text` 3, `List` 4, `Map` 5, `Record` 6, `Opt` 7, `Scope` 8, `Func` 9), then two `u16`. What a case doesn't use is 0 |
 | `records` | A list. Each is its `name`, and `fields` as a list of `u16`. One that the compiler made has no name. No script changes those, so two are the same when their fields are |
 | `values` | A list of the types of functions that are values. Each is its `name`, `inputs` as a list of `u16`, `lent` as a list of `u8`, `results` as a list of `u16`, and `cases` as a list. Each of those is its `func` as `u32`, and `takes` as 0 or as 1 and the record as `u16` |
@@ -19,7 +19,7 @@ Numbers are little-endian. A list is its length as `u32`, then its items.
 | `effects` | A list. Each is its `name`, with the web addresses that it may reach after it (see below), `tells` as `u8`, then `inputs` and `results` as lists of `u16`. One that only tells has neither: each `tells` says itself what it brings |
 | `tells` | A list of the ways to tell somebody something. Each is who hears it: 0 and an effect, or 1 and a start, as `u32`. Then its inputs as a list, by rising numbers: the number as `u16`, the type as `u16`, and what it always is, as a `u8` and more. That is nothing 0, when it lies in a register, zero 1, `false` 2, `true` 3, a whole number 4 and `i32`, a larger one 5 and `i64`, a decimal 6 and its 64 bits, a text 7 and its place as `u32`, or a start 8 and its place as `u32` |
 | `starts` | A list. Each is its `name`, `func` as `u32`, and `after` and `every` as `u8`. **The first one is the `main` of the app**, so the phone has to know no name |
-| `sources` | A list. Each is `fetch`, `value`, `updated`, `old`, `loading` and `error` as `u32`, then `fresh` and `keep` as `u32`, where 0 is none and n is place n - 1, and `changed` as a list of `u32` |
+| `sources` | A list. Each is `fetch`, `value`, `updated`, `old`, `loading` and `error` as `u32`, then `fresh`, `keep`, `seen_updated` and `seen_loading` as `u32`, where 0 is none and n is place n - 1, and `changed` as a list of `u32` |
 | `groups` | A list of lists of `u32` |
 | `was` | A list of the names from before of [`saved` values](saved.md#a-new-name). Each is 0 and the number of a kind of scope, or 1 and the place of a state, both as `u32`, then the old `name`, and 0, or 1 with what makes [a value of another type](saved.md#a-new-type) from it: the `shape` of the old value as `u16`, and `func` as `u32` |
 | `ints` | A list of `i64` |

@@ -752,6 +752,8 @@ fn used_entries(
             error: place(&states, source.error),
             fresh: source.fresh.map(|at| place(&states, at)),
             keep: source.keep.map(|at| place(&states, at)),
+            seen_updated: source.seen_updated.map(|at| place(&states, at)),
+            seen_loading: source.seen_loading.map(|at| place(&states, at)),
             changed: source
                 .changed
                 .iter()

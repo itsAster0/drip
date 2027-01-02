@@ -74,7 +74,7 @@ def section_ (tag : Nat) (body : ByteArray) (more := 0) : ByteArray := number 1 
 
 def Drip.Module.bytes (m : Module) : ByteArray :=
   let ids (xs : Array UInt16) := many xs (number 2 ·.toNat)
-  "DRIP".toUTF8 ++ number 4 19 ++ many m.types Ty.bytes ++ many m.records (fun r => text r.name ++ ids r.fields)
+  "DRIP".toUTF8 ++ number 4 20 ++ many m.types Ty.bytes ++ many m.records (fun r => text r.name ++ ids r.fields)
     ++ many m.values (fun of => text of.name ++ ids of.inputs ++ many of.lent flag ++ ids of.results
       ++ many of.cases fun c => number 4 c.func.toNat ++ given c.takes (number 2 ·.toNat))
     ++ many m.scopes (fun s => text s.name ++ number 2 s.parent.toNat ++ ids s.key ++ flag s.many)
@@ -88,6 +88,7 @@ def Drip.Module.bytes (m : Module) : ByteArray :=
     ++ many m.sources (fun s => number 4 s.fetch.toNat ++ number 4 s.value.toNat ++ number 4 s.updated.toNat
       ++ number 4 s.old.toNat ++ number 4 s.loading.toNat ++ number 4 s.error.toNat
       ++ number 4 s.fresh.toNat ++ number 4 s.keep.toNat
+      ++ number 4 s.seenUpdated.toNat ++ number 4 s.seenLoading.toNat
       ++ many s.changed (number 4 ·.toNat))
     ++ many m.groups (many · (number 4 ·.toNat))
     ++ many m.was (fun w => w.of.bytes ++ text w.name ++ given w.turn fun t => number 2 t.shape.toNat ++ number 4 t.func.toNat)
@@ -860,16 +861,18 @@ def alike (type : UInt16) (what : Given) : ByteArray :=
   telling #[i .Tell 0] #[{ to := .effect 1, inputs := #[{ type := type, given := some what }] }]
 
 /-- A source of the app: when, old and loading come after the states of `app`, and the start of its fetch is the last one. -/
-def fetching (change : Source → Source := id) : ByteArray :=
+def fetchingModule (change : Source → Source := id) (more : Module → Module := id) : ByteArray :=
   let bools (n : Nat) : Func := { results := .replicate n 1, regs := .replicate n 1, code := #[i .Stop] }
   let time : Func := { results := #[1, 0], regs := #[1, 0], code := #[i .Stop] }
-  { app with
+  (more { app with
     funcs := app.funcs ++ #[time, bools 1, { inputs := 1, lent := #[false], regs := #[2], inside := true, code := #[ret] },
       { inputs := 1, lent := #[false], regs := #[2], code := #[ret] }]
     states := app.states.append #[{ name := "updated", first := 5 }, { name := "old", first := 6 }, { name := "loading", first := 6 }]
     starts := app.starts.append #[{ name := "fetch", func := 4 }, { name := "changed", func := 0 },
       { name := "inside", func := 7 }, { name := "takes", func := 8 }]
-    sources := #[change { fetch := 1, value := 0, updated := 2, old := 3, loading := 4, fresh := 1, changed := #[2] }] }.bytes
+    sources := #[change { fetch := 1, value := 0, updated := 2, old := 3, loading := 4, fresh := 1, changed := #[2] }] }).bytes
+
+def fetching (change : Source → Source := id) : ByteArray := fetchingModule change
 
 /-- `Card { id: int, note: text?, stars: int?, mood: Mood }` with `enum Mood { calm, loud(why: text, at: int) }`, a list of
 `int?` and an `error`. Function 1 gives the default of `stars`. -/
@@ -968,6 +971,17 @@ def asking : List (String × ByteArray) := [
   ("refused", { app with starts := #[{ name := "page", func := 0, after := true, every := true }] }.bytes),
   -- Sources
   ("asks", fetching),
+  ("asks", fetching ({ · with seenUpdated := 3, seenLoading := 5 })),
+  ("refused", fetching ({ · with seenUpdated := 4 })),
+  ("refused", fetching ({ · with seenLoading := 2 })),
+  ("refused", fetching ({ · with seenUpdated := 99 })),
+  -- The right type and state, but in another kind of scope.
+  ("refused", fetchingModule id fun m =>
+    let f := m.funcs.size
+    { m with
+      funcs := m.funcs.push { inputs := 1, lent := #[false], results := #[1, 0], regs := #[2, 1, 0], inside := true, code := #[i .Stop] }
+      states := m.states.push { name := "scoped", scope := 1, first := f.toUInt32 }
+      sources := m.sources.map fun s => { s with seenUpdated := m.states.size.toUInt32 + 1 } }),
   ("refused", fetching ({ · with value := 9 })),
   ("refused", fetching ({ · with value := 1 })),
   ("refused", fetching ({ · with updated := 3 })),

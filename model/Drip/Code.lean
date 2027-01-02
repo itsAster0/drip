@@ -252,9 +252,13 @@ structure Source where
   old : UInt32 := 0
   loading : UInt32 := 0
   error : UInt32 := 0
-  /-- 0 is none, and n is place n - 1. So is it in `keep`. -/
+  /-- 0 is none, and n is place n - 1. So are `keep`, `seenUpdated` and `seenLoading`. -/
   fresh : UInt32 := 0
   keep : UInt32 := 0
+  /-- A quiet copy of `updated` for `source.state`, or 0 when none. -/
+  seenUpdated : UInt32 := 0
+  /-- A quiet copy of `loading` for `source.state`, or 0 when none. -/
+  seenLoading : UInt32 := 0
   changed : Array UInt32 := #[]
   deriving Inhabited
 

@@ -8,6 +8,7 @@ mod calls;
 mod changes;
 mod kept;
 mod made;
+mod seen;
 pub(crate) mod shapes;
 mod sources;
 mod state;
@@ -581,6 +582,8 @@ pub(crate) struct Lower<'t> {
     tell_at: HashMap<Tell, usize>,
     start_at: HashMap<FuncId, usize>,
     source_at: HashMap<Id, usize>,
+    /// Sources whose `.state` is read somewhere, so they need quiet copies of `updated` and `loading`.
+    state_readers: HashSet<Id>,
     /// What the fetch of each source gives, once somebody asked.
     given: HashMap<Id, Rc<Given>>,
     /// Effects are answered by the test, and not asked.
@@ -672,7 +675,18 @@ fn lower_with<'t>(
     has_cap: HasCap<'t>,
     skip: Option<&'t HashSet<Key>>,
 ) -> (Made<'t>, Vec<(FuncId, String)>, HashSet<Key>) {
-    let mut lower = Lower::of(app, has, has_asset, has_cap, skip);
+    let mut seeds: Vec<Id> = roots.to_vec();
+    if matches!(tells, Tells::All | Tells::Changes) {
+        seeds.extend(app.decls.iter().enumerate().filter_map(|(id, decl)| {
+            let by_itself = match &decl.kind {
+                DeclKind::Word(_) => true,
+                DeclKind::On(on) => matches!(on.event, crate::typed::Event::Value(_)),
+                _ => false,
+            };
+            by_itself.then_some(id)
+        }));
+    }
+    let mut lower = Lower::of(app, &seeds, has, has_asset, has_cap, skip);
     lower.test = test;
     if lower.test {
         lower.find_answered(roots);
@@ -794,6 +808,7 @@ fn new_block(place: Place) -> crate::ir::Block {
 impl<'t> Lower<'t> {
     fn of(
         app: &'t App,
+        roots: &[Id],
         has: Has<'t>,
         has_asset: HasAsset<'t>,
         has_cap: HasCap<'t>,
@@ -880,6 +895,7 @@ impl<'t> Lower<'t> {
             tell_at: HashMap::new(),
             start_at: HashMap::new(),
             source_at: HashMap::new(),
+            state_readers: seen::state_readers(app, roots),
             given: HashMap::new(),
             test: false,
             has,
