@@ -35,7 +35,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use drip_engine::release::{Key, MAX_FILE, Name, sha256};
-use drip_release::{MAX_SLIP, permission, signed_by, when};
+use drip_release::{MAX_SLIP, signed_by, when};
 use http::{Answer, Connection, Head};
 use keeper::Done;
 
@@ -664,6 +664,11 @@ impl Server {
         let by = signed_by(&bytes, &state.key.public, &state.second, &*verify);
         by.map(|_| ()).ok_or_else(|| Trouble::Signature.into())
     }
+}
+
+/// What somebody with the key signs to read the releases of an app and to send parts of a new one, until this time.
+fn permission(app: &str, until: u64) -> String {
+    format!("drip permission 1\napp {app}\nuntil {until}\n")
 }
 
 /// The names of parts, one in a line.

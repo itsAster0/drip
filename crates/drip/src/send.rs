@@ -11,7 +11,8 @@ use drip_release::{
     verify, went_by_air, when,
 };
 use drip_server::words::{moment, named, replaced_warning, shown_shares};
-use drip_server::{Hours, LocalZone, Part, Rollout, Shares, State, parse_moment};
+use drip_server::{Hours, LocalZone, Rollout, Shares, State, parse_moment};
+use drip_server_core::Part;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -38,8 +39,6 @@ pub fn begin(
     app: &str,
     command: &str,
     send: bool,
-    second: Option<&Path>,
-    use_second: bool,
     keys: &Keys,
 ) -> Result<(Kept, Option<Online>)> {
     let Some(server) = Server::of(project, app)? else {
@@ -53,10 +52,7 @@ pub fn begin(
         return Ok((Kept::read(&project.join("release"))?, None));
     };
     let last = Kept::read(&project.join("release"))?;
-    let server = server
-        .with(second, use_second)
-        .with_keys(keys.clone())
-        .with_known_first(last.last_key().map(|it| it.public.clone()));
+    let server = server.with_keys(keys.clone());
     if !server.has_login() {
         if waiting(project).join("slip").exists() {
             return Err(one(format!(
@@ -405,7 +401,7 @@ impl Online {
                 book.state.rollout_of(&slip, rollout),
             ),
             None => (
-                vec![drip_server::MAIN.to_string()],
+                vec![drip_server_core::MAIN.to_string()],
                 rollout.cloned().unwrap_or(Rollout {
                     shares: Shares::all(),
                     rule: Rule::all(),

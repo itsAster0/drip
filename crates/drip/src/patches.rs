@@ -3,7 +3,7 @@
 
 use crate::release::Kept;
 use drip_engine::release::List;
-use drip_server::{Folder, patches::Bases};
+use drip_server_core::{Bases, Folder};
 use std::path::Path;
 
 pub(crate) fn write<'a>(

@@ -537,7 +537,6 @@ request. Where the file is made at each start, it's when the last program with t
 | A browser that is logged in | Yes | All apps | No | No | What its login may, but adding an app | No | Its own end |
 | The files of the server | Yes | Yes | Yes | No | Yes, also without a trace | No phone takes another one | Yes |
 
-- Somebody with the key signs a permission for five minutes to read and to send parts. It's for one app, and changes nothing that phones get. Sending a release with `--share`, `--for`, `--at` or `--steps` also needs a login, because it overrides the channel's defaults.
 - **A login is a secret of 256 random bits that the program makes**, and it's kept as its SHA-256. A password would need a hash that is slow to try, such as Argon2, and that needs
   [a crate](#crates-that-would-help). With so many random bits a quick hash is as good, because nobody can try them. A wrong name and a wrong secret get the same answer.
 - Each person can have a login of their own, so the log says who did what. The name in a slip is only what somebody calls themselves: whoever has the key can write any.

@@ -1304,7 +1304,7 @@ fn a_slip_is_read_in_one_way_only() {
         assert_eq!(Slip::decode(other.as_bytes()), None, "{to}");
     }
     // Nobody can take the signature of one thing for that of another.
-    assert_eq!(Slip::decode(permission("in.example", NOW).as_bytes()), None);
+    assert_eq!(Slip::decode(b"not a drip slip\n"), None);
     assert!(List::decode(text.as_bytes()).is_err());
 
     assert_eq!(called("  Ann\nB \u{7} "), "AnnB");
@@ -2838,7 +2838,7 @@ fn external_sign_cmd_signs_list_and_passes_env_and_sha256() {
     });
     assert!(ext.can_sign_first());
 
-    // Sign a list, slip, and permission with the first key command.
+    // Sign a list and a slip with the key commands.
     let payload = b"sample list bytes";
     let signed = ext
         .signed_for(
@@ -2895,12 +2895,12 @@ fn external_sign_cmd_signs_list_and_passes_env_and_sha256() {
     });
     assert!(
         slow.signed_for(
-            SignKind::Permission,
+            SignKind::Slip,
             "in.example",
             SignKey::First,
             None,
             &first_pub,
-            b"perm"
+            b"slow"
         )
         .is_ok()
     );

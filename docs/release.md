@@ -411,8 +411,8 @@ Only `--no-passphrase` makes plain keys. A build script without a terminal needs
 - To sign elsewhere, keep the public halves here and use `--sign-cmd 'my-signer'` or `DRIP_SIGN_CMD`. For a new first key,
   use `--sign-second-cmd` or `DRIP_SIGN_SECOND_CMD` for the second. A flag wins over the environment, then comes the local file.
   A project setting cannot name a command.
-- Drip runs the command with `/bin/sh -c`. Standard input holds the exact bytes to sign. `DRIP_SIGN_KIND` says `list`, `slip` or
-  `permission`, `DRIP_SIGN_APP` the app id, `DRIP_SIGN_KEY` first or second and `DRIP_SIGN_SHA256` the digest in lowercase hex.
+- Drip runs the command with `/bin/sh -c`. Standard input holds the exact bytes to sign. `DRIP_SIGN_KIND` says `list`, `revert` or
+  `slip`, `DRIP_SIGN_APP` the app id, `DRIP_SIGN_KEY` first or second and `DRIP_SIGN_SHA256` the digest in lowercase hex.
   Sign the bytes with SHA-256, or sign the digest without hashing it again. Write only the P-256 DER signature (1 to 72 bytes)
   to standard output. Drip verifies each signature against the expected public key before using it.
 

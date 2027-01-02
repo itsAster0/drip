@@ -351,7 +351,7 @@ impl Report {
                     estimated,
                     recent,
                     recent_estimated,
-                    share: share as u64,
+                    share,
                 },
             );
         }
@@ -412,7 +412,7 @@ fn grouped(n: u64) -> String {
     let text = n.to_string();
     let mut out = String::new();
     for (at, character) in text.chars().enumerate() {
-        if at > 0 && (text.len() - at) % 3 == 0 {
+        if at > 0 && (text.len() - at).is_multiple_of(3) {
             out.push(',');
         }
         out.push(character);

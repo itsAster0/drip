@@ -2,8 +2,9 @@
 use super::*;
 use drip_engine::release::Rule;
 use drip_release::{Air, AirBack, Slip};
-use drip_server::{Channel, Going, Hours, Shares, State, Step, Waiting, unhex};
+use drip_server::{Channel, Going, Hours, Shares, State, Step, Waiting};
 use drip_server_core::Json;
+use drip_server_core::unhex;
 
 pub struct Book {
     pub state: State,

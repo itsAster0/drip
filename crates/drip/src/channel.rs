@@ -7,15 +7,15 @@ use crate::paint;
 use crate::release::{Kept, Result, folder_of, now, one, say};
 use crate::rollback::ask;
 use crate::server::{Book, ChangeItem, Server, StopBad};
-use drip_engine::release::Rule;
+use drip_engine::release::{Rule, preview_slug};
 use drip_release::{History, Keys, SignerConfig, when};
 use drip_server::words::{
     behind_warning, guarded, has_in, moment, new_ones, room, stopped, will_in,
 };
 use drip_server::{
-    Book as OldBook, Change, DEFAULT_PREVIEW_TTL, Hours, LocalZone, Shares, State, parse_moment,
-    preview_slug, read_guard, read_preview_ttl,
+    Change, DEFAULT_PREVIEW_TTL, Hours, LocalZone, Shares, State, parse_moment, read_guard,
 };
+use drip_server_core::read_preview_ttl;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -436,38 +436,6 @@ fn shown_json(book: &Book, kept: &Kept, changes: &[ChangeItem]) -> String {
     ])
 }
 
-/// The old server of a project, for the commands and flags that stay there for now.
-pub(crate) fn online_old_with(
-    project: &Path,
-    kept: &Kept,
-    sign_cmd: Option<String>,
-) -> Result<Option<(Server, OldBook)>> {
-    let builds = kept.builds.iter().map(|it| &it.app.list);
-    let mut all = builds.chain(&kept.sent);
-    let app = all.next().map(|it| it.app.clone());
-    let app = app.ok_or_else(|| {
-        one(
-            "Nothing was released here yet\n  Fix: `drip sync` gets what others have released"
-                .into(),
-        )
-    })?;
-    let Some(server) = Server::of(project, &app)? else {
-        return Ok(None);
-    };
-    let signer = SignerConfig::from_cli(sign_cmd, None).map_err(one)?;
-    let server = server
-        .with_keys(Keys::new(project).with_signer(signer))
-        .with_known_first(kept.last_key().map(|it| it.public.clone()));
-    let book = server.old_book(kept.last_key())?;
-    let book = book.ok_or_else(|| {
-        one(format!(
-            "{} doesn't know {app} yet\n  Fix: `drip release .. --send` brings it there",
-            server.address
-        ))
-    })?;
-    Ok(Some((server, book)))
-}
-
 pub(crate) fn online_with(
     project: &Path,
     kept: &Kept,
@@ -486,9 +454,7 @@ pub(crate) fn online_with(
         return Ok(None);
     };
     let signer = SignerConfig::from_cli(sign_cmd, None).map_err(one)?;
-    let server = server
-        .with_keys(Keys::new(project).with_signer(signer))
-        .with_known_first(kept.last_key().map(|it| it.public.clone()));
+    let server = server.with_keys(Keys::new(project).with_signer(signer));
     let book = server.book(kept.last_key())?;
     let book = book.ok_or_else(|| {
         one(format!(
